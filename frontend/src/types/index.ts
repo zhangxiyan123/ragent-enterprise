@@ -10,6 +10,8 @@ export interface User {
   role: string;
   token: string;
   avatar?: string;
+  securityLevel?: number;
+  department?: string | null;
 }
 
 export type CurrentUser = Omit<User, "token">;

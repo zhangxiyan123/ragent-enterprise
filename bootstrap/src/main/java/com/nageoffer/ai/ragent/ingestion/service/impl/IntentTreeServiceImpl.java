@@ -38,6 +38,8 @@ import com.nageoffer.ai.ragent.rag.enums.IntentLevel;
 import com.nageoffer.ai.ragent.framework.context.UserContext;
 import com.nageoffer.ai.ragent.framework.exception.ClientException;
 import com.nageoffer.ai.ragent.framework.exception.ServiceException;
+import com.nageoffer.ai.ragent.framework.security.DepartmentMatcher;
+import com.nageoffer.ai.ragent.framework.security.SecurityLevel;
 import com.nageoffer.ai.ragent.rag.core.intent.IntentNode;
 import com.nageoffer.ai.ragent.rag.core.intent.IntentTreeCacheManager;
 import com.nageoffer.ai.ragent.rag.core.intent.IntentTreeFactory;
@@ -146,6 +148,8 @@ public class IntentTreeServiceImpl extends ServiceImpl<IntentNodeMapper, IntentN
                 .parentCode(requestParam.getParentCode())
                 .description(requestParam.getDescription())
                 .mcpToolId(requestParam.getMcpToolId())
+                .minSecurityLevel(resolveMinSecurityLevel(requestParam.getMinSecurityLevel()))
+                .allowedDepartments(DepartmentMatcher.normalizeAllowed(requestParam.getAllowedDepartments()))
                 .examples(
                         requestParam.getExamples() == null ? null : GSON.toJson(requestParam.getExamples())
                 )
@@ -210,6 +214,12 @@ public class IntentTreeServiceImpl extends ServiceImpl<IntentNodeMapper, IntentN
         }
         if (req.getCollectionName() != null) {
             node.setCollectionName(req.getCollectionName());
+        }
+        if (req.getMinSecurityLevel() != null) {
+            node.setMinSecurityLevel(resolveMinSecurityLevel(req.getMinSecurityLevel()));
+        }
+        if (req.getAllowedDepartments() != null) {
+            node.setAllowedDepartments(DepartmentMatcher.normalizeAllowed(req.getAllowedDepartments()));
         }
         if (req.getTopK() != null) {
             node.setTopK(normalizeTopK(req.getTopK()));
@@ -533,6 +543,16 @@ public class IntentTreeServiceImpl extends ServiceImpl<IntentNodeMapper, IntentN
                 .limit(3)
                 .map(item -> StrUtil.blankToDefault(item.getName(), item.getIntentCode()))
                 .collect(Collectors.joining("、"));
+    }
+
+    private int resolveMinSecurityLevel(Integer level) {
+        if (level == null) {
+            return SecurityLevel.PUBLIC.getCode();
+        }
+        if (!SecurityLevel.isValid(level)) {
+            throw new ClientException("意图最低访问密级不合法，必须为 1(公开)~4(绝密)");
+        }
+        return level;
     }
 
     private List<IntentNodeDO> copyNodes(List<IntentNodeDO> nodes) {

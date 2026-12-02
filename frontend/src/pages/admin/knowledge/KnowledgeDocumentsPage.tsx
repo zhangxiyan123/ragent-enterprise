@@ -19,6 +19,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { RelativeTime } from "@/components/RelativeTime";
+import { SECURITY_LEVEL_OPTIONS, SecurityLevelBadge } from "@/components/common/SecurityLevelBadge";
 import { formatFullDateTime } from "@/utils/time";
 
 import type { KnowledgeBase, KnowledgeDocument, KnowledgeDocumentUploadPayload, KnowledgeDocumentChunkLog, PageResult, ChunkStrategyOption } from "@/services/knowledgeService";
@@ -233,6 +234,8 @@ export function KnowledgeDocumentsPage() {
   const [detailSourceLocation, setDetailSourceLocation] = useState("");
   const [detailScheduleEnabled, setDetailScheduleEnabled] = useState(false);
   const [detailScheduleCron, setDetailScheduleCron] = useState("");
+  const [detailSecurityLevel, setDetailSecurityLevel] = useState("0");
+  const [detailAllowedDepartments, setDetailAllowedDepartments] = useState("");
   const [logTarget, setLogTarget] = useState<KnowledgeDocument | null>(null);
   const [logData, setLogData] = useState<PageResult<KnowledgeDocumentChunkLog> | null>(null);
   const [logLoading, setLogLoading] = useState(false);
@@ -358,6 +361,8 @@ export function KnowledgeDocumentsPage() {
       setDetailSourceLocation(detailTarget.sourceLocation || "");
       setDetailScheduleEnabled(Boolean(detailTarget.scheduleEnabled));
       setDetailScheduleCron(detailTarget.scheduleCron || "");
+      setDetailSecurityLevel(detailTarget.securityLevel ? String(detailTarget.securityLevel) : "0");
+      setDetailAllowedDepartments(detailTarget.allowedDepartments || "");
 
       // 从文档的 chunkConfig JSON 解析参数值
       const config = parseChunkConfig(detailTarget.chunkConfig);
@@ -456,6 +461,8 @@ export function KnowledgeDocumentsPage() {
       const data: Parameters<typeof updateDocument>[1] = {
         docName: nextName,
         processMode: detailProcessMode,
+        securityLevel: Number(detailSecurityLevel) || 0,
+        allowedDepartments: detailAllowedDepartments.trim(),
       };
       if (detailProcessMode === "chunk") {
         if (isDetailTable) {
@@ -710,8 +717,9 @@ export function KnowledgeDocumentsPage() {
                         onCheckedChange={toggleSelectAll}
                       />
                     </TableHead>
-                    <TableHead className="w-[280px]">文档</TableHead>
-                    <TableHead className="w-[110px]">状态</TableHead>
+                    <TableHead className="w-[260px]">文档</TableHead>
+                    <TableHead className="w-[140px]">密级 / 部门</TableHead>
+                    <TableHead className="w-[100px]">状态</TableHead>
                     <TableHead className="w-[70px]">启用</TableHead>
                     <TableHead className="w-[80px]">分块数</TableHead>
                     <TableHead className="w-[120px]">处理模式</TableHead>
@@ -758,6 +766,16 @@ export function KnowledgeDocumentsPage() {
                             ].filter(Boolean).join(" · ")}
                           </div>
                         </div>
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <SecurityLevelBadge level={doc.effectiveSecurityLevel ?? doc.securityLevel ?? 1} />
+                        {doc.allowedDepartments ? (
+                          <Badge variant="outline" className="text-[11px] font-normal text-slate-600">
+                            {doc.allowedDepartments}
+                          </Badge>
+                        ) : null}
                       </div>
                     </TableCell>
                     <TableCell>
@@ -1002,6 +1020,35 @@ export function KnowledgeDocumentsPage() {
               <div>
                 <div className="text-sm font-medium mb-2">{detailNameLabel}</div>
                 <Input value={detailName} onChange={(event) => setDetailName(event.target.value)} />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 rounded-lg border p-3 bg-slate-50/60">
+                <div>
+                  <div className="text-sm font-medium mb-1.5">文档访问密级</div>
+                  <Select value={detailSecurityLevel} onValueChange={setDetailSecurityLevel}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="继承知识库密级" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="0">继承知识库默认密级</SelectItem>
+                      {SECURITY_LEVEL_OPTIONS.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <div className="mt-1 text-xs text-muted-foreground">生效密级取 max(知识库, 文档)</div>
+                </div>
+                <div>
+                  <div className="text-sm font-medium mb-1.5">可见部门</div>
+                  <Input
+                    value={detailAllowedDepartments}
+                    onChange={(event) => setDetailAllowedDepartments(event.target.value)}
+                    placeholder="留空继承，如 HR,FINANCE"
+                  />
+                  <div className="mt-1 text-xs text-muted-foreground">修改后即时同步检索索引</div>
+                </div>
               </div>
 
               {detailIsUrlSource ? (

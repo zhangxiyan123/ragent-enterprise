@@ -4,6 +4,8 @@ export interface UserItem {
   id: string;
   username: string;
   role: string;
+  securityLevel?: number | null;
+  department?: string | null;
   avatar?: string | null;
   createTime?: string | null;
   updateTime?: string | null;
@@ -21,6 +23,8 @@ export interface UserCreatePayload {
   username: string;
   password: string;
   role?: string;
+  securityLevel?: number;
+  department?: string | null;
   avatar?: string | null;
 }
 
@@ -28,6 +32,8 @@ export interface UserUpdatePayload {
   username?: string;
   password?: string;
   role?: string;
+  securityLevel?: number;
+  department?: string | null;
   avatar?: string | null;
 }
 

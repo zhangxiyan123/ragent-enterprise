@@ -80,6 +80,14 @@ public class GraphSyncingVectorStoreService implements VectorStoreService {
         // 子文档粒度，Phase1 不单独同步图谱（见类注释）
     }
 
+    @Override
+    public void updateDocumentSecurityMetadata(String collectionName,
+                                               String docId,
+                                               int securityLevel,
+                                               List<String> allowedDepartments) {
+        delegate.updateDocumentSecurityMetadata(collectionName, docId, securityLevel, allowedDepartments);
+    }
+
     /**
      * 图谱 file_source 编码：{collectionName}_{docId}
      * 单文档删除按 docId token 命中、整库删除按 {collectionName}_ 前缀 token 命中，且不受服务端 file_path 归一化影响

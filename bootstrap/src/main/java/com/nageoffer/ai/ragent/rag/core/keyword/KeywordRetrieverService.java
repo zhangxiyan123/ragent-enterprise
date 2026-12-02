@@ -18,6 +18,7 @@
 package com.nageoffer.ai.ragent.rag.core.keyword;
 
 import com.nageoffer.ai.ragent.framework.convention.RetrievedChunk;
+import com.nageoffer.ai.ragent.rag.core.security.AccessFilter;
 
 import java.util.List;
 
@@ -43,4 +44,11 @@ public interface KeywordRetrieverService {
      * @return 命中 Chunk 列表，按相关性（BM25）倒序，id 与向量库主键 chunkId 对齐
      */
     List<RetrievedChunk> search(String query, List<String> collectionNames, int topK);
+
+    /**
+     * 带安全访问控制过滤下推的关键词检索
+     */
+    default List<RetrievedChunk> search(String query, List<String> collectionNames, int topK, AccessFilter accessFilter) {
+        return search(query, collectionNames, topK);
+    }
 }

@@ -84,4 +84,18 @@ public interface KeywordIndexService {
      * @param collectionName 知识库 collection 名称
      */
     void deleteByCollection(String collectionName);
+
+    /**
+     * 实时同步文档的安全元数据（密级与允许部门）到关键词索引
+     *
+     * @param collectionName     知识库 collection 名称
+     * @param docId              文档 ID
+     * @param securityLevel      生效密级（1~4）
+     * @param allowedDepartments 允许访问的部门列表（空表示不限部门）
+     */
+    default void updateDocumentSecurityMetadata(String collectionName,
+                                                String docId,
+                                                int securityLevel,
+                                                List<String> allowedDepartments) {
+    }
 }

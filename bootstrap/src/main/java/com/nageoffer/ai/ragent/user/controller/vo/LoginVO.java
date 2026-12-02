@@ -33,4 +33,12 @@ public class LoginVO {
     private String token;
 
     private String avatar;
+
+    private Integer securityLevel;
+
+    private String department;
+
+    public LoginVO(String userId, String role, String token, String avatar) {
+        this(userId, role, token, avatar, 1, null);
+    }
 }

@@ -21,6 +21,7 @@ import com.nageoffer.ai.ragent.framework.convention.RetrievedChunk;
 import com.nageoffer.ai.ragent.rag.core.intent.IntentNode;
 import com.nageoffer.ai.ragent.rag.core.intent.NodeScore;
 import com.nageoffer.ai.ragent.rag.core.retrieval.RetrieveRequest;
+import com.nageoffer.ai.ragent.rag.core.security.AccessFilter;
 import com.nageoffer.ai.ragent.rag.core.vector.VectorRetrieverService;
 import com.nageoffer.ai.ragent.rag.core.vector.strategy.AbstractParallelRetriever;
 import lombok.extern.slf4j.Slf4j;
@@ -37,7 +38,7 @@ public class IntentParallelRetriever extends AbstractParallelRetriever<IntentPar
 
     private final VectorRetrieverService retrieverService;
 
-    public record IntentTask(NodeScore nodeScore, int intentTopK) {
+    public record IntentTask(NodeScore nodeScore, int intentTopK, AccessFilter accessFilter) {
     }
 
     public IntentParallelRetriever(VectorRetrieverService retrieverService,
@@ -48,15 +49,25 @@ public class IntentParallelRetriever extends AbstractParallelRetriever<IntentPar
 
     /**
      * 按意图节点并行检索：将 NodeScore 解析为各自召回深度后委托模板方法执行
-     * （独立命名以避免与父类 {@code executeParallelRetrieval(String, List, int)} 泛型擦除后签名冲突）
      */
     public List<RetrievedChunk> retrieveByIntents(String question,
                                                   List<NodeScore> targets,
                                                   int recallBudget) {
+        return retrieveByIntents(question, targets, recallBudget, null);
+    }
+
+    /**
+     * 按意图节点并行检索（支持下推安全过滤条件）
+     */
+    public List<RetrievedChunk> retrieveByIntents(String question,
+                                                  List<NodeScore> targets,
+                                                  int recallBudget,
+                                                  AccessFilter accessFilter) {
         List<IntentTask> intentTasks = targets.stream()
                 .map(nodeScore -> new IntentTask(
                         nodeScore,
-                        resolveIntentTopK(nodeScore, recallBudget)
+                        resolveIntentTopK(nodeScore, recallBudget),
+                        accessFilter
                 ))
                 .toList();
         return super.executeParallelRetrieval(question, intentTasks, recallBudget);
@@ -72,6 +83,7 @@ public class IntentParallelRetriever extends AbstractParallelRetriever<IntentPar
                             .collectionName(node.getCollectionName())
                             .query(question)
                             .topK(task.intentTopK())
+                            .accessFilter(task.accessFilter())
                             .build()
             );
         } catch (Exception e) {

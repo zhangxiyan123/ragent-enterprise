@@ -46,6 +46,8 @@ import com.nageoffer.ai.ragent.core.parser.model.ParsedDocument;
 import com.nageoffer.ai.ragent.framework.context.UserContext;
 import com.nageoffer.ai.ragent.framework.exception.ClientException;
 import com.nageoffer.ai.ragent.framework.mq.producer.MessageQueueProducer;
+import com.nageoffer.ai.ragent.framework.security.DepartmentMatcher;
+import com.nageoffer.ai.ragent.framework.security.SecurityLevel;
 import com.nageoffer.ai.ragent.ingestion.dao.entity.IngestionPipelineDO;
 import com.nageoffer.ai.ragent.ingestion.dao.mapper.IngestionPipelineMapper;
 import com.nageoffer.ai.ragent.ingestion.domain.context.IngestionContext;
@@ -79,6 +81,7 @@ import com.nageoffer.ai.ragent.knowledge.schedule.CronScheduleHelper;
 import com.nageoffer.ai.ragent.knowledge.service.KnowledgeChunkService;
 import com.nageoffer.ai.ragent.knowledge.service.KnowledgeDocumentScheduleService;
 import com.nageoffer.ai.ragent.knowledge.service.KnowledgeDocumentService;
+import com.nageoffer.ai.ragent.rag.core.security.KnowledgeAccessPolicy;
 import com.nageoffer.ai.ragent.rag.core.vector.VectorSpaceId;
 import com.nageoffer.ai.ragent.rag.core.vector.VectorStoreService;
 import com.nageoffer.ai.ragent.rag.dto.StoredFileDTO;
@@ -127,6 +130,7 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
     private final KnowledgeScheduleProperties scheduleProperties;
     private final RemoteFileFetcher remoteFileFetcher;
     private final BizChangeLogContext bizChangeLogContext;
+    private final KnowledgeAccessPolicy accessPolicy;
 
     @Value("knowledge-document-chunk_topic${unique-name:}")
     private String chunkTopic;
@@ -155,6 +159,9 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
         }
         ProcessModeConfig modeConfig = resolveProcessModeConfig(requestParam);
 
+        Integer docSecurityLevel = validateOptionalSecurityLevel(requestParam.getSecurityLevel());
+        String docAllowedDepts = DepartmentMatcher.normalizeAllowed(requestParam.getAllowedDepartments());
+
         KnowledgeDocumentDO documentDO = KnowledgeDocumentDO.builder()
                 .kbId(kbId)
                 .docName(stored.getOriginalFilename())
@@ -172,6 +179,8 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
                 .chunkStrategy(modeConfig.chunkingMode() != null ? modeConfig.chunkingMode().getValue() : null)
                 .chunkConfig(modeConfig.chunkConfig())
                 .pipelineId(modeConfig.pipelineId())
+                .securityLevel(docSecurityLevel)
+                .allowedDepartments(docAllowedDepts)
                 .createdBy(UserContext.getUsername())
                 .updatedBy(UserContext.getUsername())
                 .build();
@@ -276,7 +285,10 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
             }
 
             long persistStart = System.currentTimeMillis();
-            String collectionName = resolveCollectionName(documentDO.getKbId());
+            KnowledgeBaseDO kbDO = knowledgeBaseMapper.selectById(documentDO.getKbId());
+            Assert.notNull(kbDO, () -> new ClientException("知识库不存在"));
+            attachSecurityMetadata(chunkResults, kbDO, documentDO);
+            String collectionName = kbDO.getCollectionName();
             int savedCount = persistChunksAndVectorsAtomically(collectionName, docId, chunkResults);
             persistDuration = System.currentTimeMillis() - persistStart;
 
@@ -526,7 +538,10 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
     public KnowledgeDocumentVO get(String docId) {
         KnowledgeDocumentDO documentDO = documentMapper.selectById(docId);
         Assert.notNull(documentDO, () -> new ClientException("文档不存在"));
-        return BeanUtil.toBean(documentDO, KnowledgeDocumentVO.class);
+        KnowledgeBaseDO kbDO = knowledgeBaseMapper.selectById(documentDO.getKbId());
+        KnowledgeDocumentVO vo = BeanUtil.toBean(documentDO, KnowledgeDocumentVO.class);
+        vo.setEffectiveSecurityLevel(accessPolicy.effectiveSecurityLevel(kbDO, documentDO));
+        return vo;
     }
 
     @Override
@@ -634,13 +649,36 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
             }
         }
 
+        boolean securityChanged = false;
+        if (requestParam.getSecurityLevel() != null) {
+            Integer level = requestParam.getSecurityLevel() <= 0
+                    ? null
+                    : validateOptionalSecurityLevel(requestParam.getSecurityLevel());
+            updateWrapper.set(KnowledgeDocumentDO::getSecurityLevel, level);
+            securityChanged = true;
+        }
+        if (requestParam.getAllowedDepartments() != null) {
+            String normalizedDepts = DepartmentMatcher.normalizeAllowed(requestParam.getAllowedDepartments());
+            updateWrapper.set(KnowledgeDocumentDO::getAllowedDepartments, normalizedDepts);
+            securityChanged = true;
+        }
+
         documentMapper.update(updateWrapper);
 
-        if (scheduleChanged) {
-            KnowledgeDocumentDO updated = documentMapper.selectById(docId);
+        KnowledgeDocumentDO updated = documentMapper.selectById(docId);
+        if (securityChanged && updated != null) {
+            KnowledgeBaseDO kbDO = knowledgeBaseMapper.selectById(updated.getKbId());
+            if (kbDO != null) {
+                int effectiveLevel = accessPolicy.effectiveSecurityLevel(kbDO, updated);
+                List<String> effectiveDepts = List.copyOf(accessPolicy.effectiveAllowedDepartments(kbDO, updated));
+                vectorStoreService.updateDocumentSecurityMetadata(
+                        kbDO.getCollectionName(), docId, effectiveLevel, effectiveDepts);
+            }
+        }
+        if (scheduleChanged && updated != null) {
             scheduleService.upsertSchedule(updated);
         }
-        bizChangeLogContext.put(docId, before, documentMapper.selectById(docId));
+        bizChangeLogContext.put(docId, before, updated);
     }
 
     @Override
@@ -653,8 +691,13 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
                 .eq(requestParam.getStatus() != null && !requestParam.getStatus().isBlank(), KnowledgeDocumentDO::getStatus, requestParam.getStatus())
                 .orderByDesc(KnowledgeDocumentDO::getCreateTime);
 
+        KnowledgeBaseDO kbDO = knowledgeBaseMapper.selectById(kbId);
         IPage<KnowledgeDocumentVO> result = documentMapper.selectPage(pageParam, queryWrapper)
-                .convert(each -> BeanUtil.toBean(each, KnowledgeDocumentVO.class));
+                .convert(each -> {
+                    KnowledgeDocumentVO vo = BeanUtil.toBean(each, KnowledgeDocumentVO.class);
+                    vo.setEffectiveSecurityLevel(accessPolicy.effectiveSecurityLevel(kbDO, each));
+                    return vo;
+                });
 
         List<String> docIds = result.getRecords().stream()
                 .map(KnowledgeDocumentVO::getId)
@@ -768,6 +811,7 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
             if (CollUtil.isEmpty(vectorChunks)) {
                 log.warn("启用文档时未找到任何 Chunk，仅更新启用状态并跳过向量重建，docId={}", docId);
             } else {
+                attachSecurityMetadata(vectorChunks, kbDO, documentDO);
                 chunkEmbeddingService.embed(vectorChunks, kbDO.getEmbeddingModel());
             }
         }
@@ -976,6 +1020,36 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
             throw e;
         } catch (Exception e) {
             throw new ClientException("读取文档内容失败: " + e.getMessage());
+        }
+    }
+
+    private Integer validateOptionalSecurityLevel(Integer level) {
+        if (level == null) {
+            return null;
+        }
+        if (!SecurityLevel.isValid(level)) {
+            throw new ClientException("文档密级不合法，必须为 1(公开)~4(绝密)");
+        }
+        return level;
+    }
+
+    private void attachSecurityMetadata(List<VectorChunk> chunks, KnowledgeBaseDO kb, KnowledgeDocumentDO doc) {
+        if (CollUtil.isEmpty(chunks)) {
+            return;
+        }
+        int effectiveLevel = accessPolicy.effectiveSecurityLevel(kb, doc);
+        List<String> effectiveDepts = List.copyOf(accessPolicy.effectiveAllowedDepartments(kb, doc));
+        for (VectorChunk chunk : chunks) {
+            Map<String, Object> metadata = chunk.getMetadata();
+            if (metadata == null) {
+                metadata = new HashMap<>();
+                chunk.setMetadata(metadata);
+            }
+            metadata.put("security_level", effectiveLevel);
+            metadata.put("allowed_departments", effectiveDepts);
+            if (kb != null && kb.getId() != null) {
+                metadata.put("kb_id", kb.getId());
+            }
         }
     }
 

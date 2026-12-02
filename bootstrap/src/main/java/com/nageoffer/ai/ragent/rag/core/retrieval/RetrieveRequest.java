@@ -17,6 +17,7 @@
 
 package com.nageoffer.ai.ragent.rag.core.retrieval;
 
+import com.nageoffer.ai.ragent.rag.core.security.AccessFilter;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -64,5 +65,10 @@ public class RetrieveRequest {
      * {"biz_type": "ATTENDANCE", "env": "TEST"}
      */
     private Map<String, Object> metadataFilters;
+
+    /**
+     * 下推至向量检索层的访问控制过滤条件（密级 / 部门）
+     */
+    private AccessFilter accessFilter;
 }
 

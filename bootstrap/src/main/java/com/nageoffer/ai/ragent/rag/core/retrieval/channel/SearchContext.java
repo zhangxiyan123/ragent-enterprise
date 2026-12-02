@@ -18,6 +18,8 @@
 package com.nageoffer.ai.ragent.rag.core.retrieval.channel;
 
 import com.nageoffer.ai.ragent.rag.core.retrieval.RetrievalBudget;
+import com.nageoffer.ai.ragent.rag.core.security.AccessFilter;
+import com.nageoffer.ai.ragent.rag.core.security.AccessPrincipal;
 import com.nageoffer.ai.ragent.rag.dto.SubQuestionIntent;
 import lombok.Builder;
 import lombok.Data;
@@ -60,6 +62,16 @@ public class SearchContext {
      * 各阶段只读属于自己的那一段，避免用一个 topK 承载多重语义
      */
     private RetrievalBudget budget;
+
+    /**
+     * 当前检索请求的访问主体（用户密级 / 部门 / 管理员穿透标记）
+     */
+    private AccessPrincipal accessPrincipal;
+
+    /**
+     * 下推至底层检索引擎（Milvus / pgvector / ES）的过滤条件
+     */
+    private AccessFilter accessFilter;
 
     /**
      * 扩展元数据

@@ -48,6 +48,7 @@ import com.nageoffer.ai.ragent.framework.exception.ServiceException;
 import com.nageoffer.ai.ragent.infra.embedding.EmbeddingService;
 import com.nageoffer.ai.ragent.infra.token.TokenCounterService;
 import com.nageoffer.ai.ragent.knowledge.enums.DocumentStatus;
+import com.nageoffer.ai.ragent.rag.core.security.KnowledgeAccessPolicy;
 import com.nageoffer.ai.ragent.rag.core.vector.VectorStoreService;
 import com.nageoffer.ai.ragent.knowledge.service.KnowledgeChunkService;
 import lombok.RequiredArgsConstructor;
@@ -59,7 +60,9 @@ import org.springframework.util.StringUtils;
 
 import cn.hutool.crypto.SecureUtil;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
@@ -78,6 +81,7 @@ public class KnowledgeChunkServiceImpl implements KnowledgeChunkService {
     private final VectorStoreService vectorStoreService;
     private final TransactionOperations transactionOperations;
     private final BizChangeLogContext bizChangeLogContext;
+    private final KnowledgeAccessPolicy accessPolicy;
 
     @Override
     public IPage<KnowledgeChunkVO> pageQuery(String docId, KnowledgeChunkPageRequest requestParam) {
@@ -241,6 +245,7 @@ public class KnowledgeChunkServiceImpl implements KnowledgeChunkService {
                             .chunkId(String.valueOf(each.getId()))
                             .content(each.getContent())
                             .index(each.getChunkIndex())
+                            .metadata(buildSecurityMetadata(kbDO, documentDO))
                             .build())
                     .toList();
             if (CollUtil.isNotEmpty(vectorChunks)) {
@@ -303,6 +308,7 @@ public class KnowledgeChunkServiceImpl implements KnowledgeChunkService {
                         .content(newContent)
                         .index(chunkDO.getChunkIndex())
                         .embedding(toArray(embedContent(newContent, embeddingModel)))
+                        .metadata(buildSecurityMetadata(kbDO, documentDO))
                         .build()
         );
         bizChangeLogContext.put(chunkId, before, chunkMapper.selectById(chunkId));
@@ -461,6 +467,7 @@ public class KnowledgeChunkServiceImpl implements KnowledgeChunkService {
                             .chunkId(c.getId())
                             .content(c.getContent())
                             .index(c.getChunkIndex())
+                            .metadata(buildSecurityMetadata(kbDO, documentDO))
                             .build())
                     .collect(Collectors.toList());
             attachEmbeddings(vectorChunks, kbDO.getEmbeddingModel());
@@ -549,16 +556,29 @@ public class KnowledgeChunkServiceImpl implements KnowledgeChunkService {
     private void syncChunkToVector(String collectionName, String docId, KnowledgeChunkDO chunkDO, String embeddingModel) {
         List<Float> embedding = embedContent(chunkDO.getContent(), embeddingModel);
         float[] vector = toArray(embedding);
+        KnowledgeDocumentDO documentDO = documentMapper.selectById(docId);
+        KnowledgeBaseDO kbDO = documentDO == null ? null : knowledgeBaseMapper.selectById(documentDO.getKbId());
 
         VectorChunk chunk = VectorChunk.builder()
                 .index(chunkDO.getChunkIndex())
                 .content(chunkDO.getContent())
                 .chunkId(String.valueOf(chunkDO.getId()))
                 .embedding(vector)
+                .metadata(buildSecurityMetadata(kbDO, documentDO))
                 .build();
         vectorStoreService.indexDocumentChunks(collectionName, docId, List.of(chunk));
 
         log.debug("同步 Chunk 到向量库成功, collectionName={}, docId={}, chunkId={}", collectionName, docId, chunkDO.getId());
+    }
+
+    private Map<String, Object> buildSecurityMetadata(KnowledgeBaseDO kbDO, KnowledgeDocumentDO documentDO) {
+        Map<String, Object> metadata = new HashMap<>();
+        metadata.put("security_level", accessPolicy.effectiveSecurityLevel(kbDO, documentDO));
+        metadata.put("allowed_departments", List.copyOf(accessPolicy.effectiveAllowedDepartments(kbDO, documentDO)));
+        if (kbDO != null && kbDO.getId() != null) {
+            metadata.put("kb_id", kbDO.getId());
+        }
+        return metadata;
     }
 
     /**

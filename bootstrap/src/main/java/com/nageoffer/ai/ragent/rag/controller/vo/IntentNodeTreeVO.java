@@ -49,6 +49,16 @@ public class IntentNodeTreeVO {
     private String mcpToolId;
 
     /**
+     * 意图/工具最低访问密级：1=公开, 2=内部, 3=机密, 4=绝密
+     */
+    private Integer minSecurityLevel;
+
+    /**
+     * 允许触发该意图/工具的部门列表（逗号分隔）
+     */
+    private String allowedDepartments;
+
+    /**
      * 短规则片段（可选）
      */
     private String promptSnippet;

@@ -18,13 +18,16 @@
 package com.nageoffer.ai.ragent.rag.core.keyword;
 
 import cn.hutool.core.collection.CollUtil;
+import cn.hutool.core.util.StrUtil;
 import co.elastic.clients.elasticsearch._types.FieldValue;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
 import co.elastic.clients.elasticsearch.core.search.Hit;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.nageoffer.ai.ragent.framework.convention.RetrievedChunk;
+import com.nageoffer.ai.ragent.framework.security.DepartmentMatcher;
 import com.nageoffer.ai.ragent.rag.config.KeywordProperties;
+import com.nageoffer.ai.ragent.rag.core.security.AccessFilter;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
@@ -32,6 +35,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -54,6 +58,11 @@ public class EsKeywordRetrieverService implements KeywordRetrieverService {
 
     @Override
     public List<RetrievedChunk> search(String query, List<String> collectionNames, int topK) {
+        return search(query, collectionNames, topK, null);
+    }
+
+    @Override
+    public List<RetrievedChunk> search(String query, List<String> collectionNames, int topK, AccessFilter accessFilter) {
         String index = keywordProperties.sharedIndex();
         List<FieldValue> collectionFilter = CollUtil.isEmpty(collectionNames)
                 ? List.of()
@@ -74,6 +83,36 @@ public class EsKeywordRetrieverService implements KeywordRetrieverService {
                                     b.filter(f -> f.terms(t -> t
                                             .field("collection_name")
                                             .terms(tv -> tv.value(collectionFilter))));
+                                }
+                                if (accessFilter != null && accessFilter.shouldEnforce()) {
+                                    // 密级前置下推：security_level <= maxSecurityLevel（兼容历史缺失字段按 L1 公开处理）
+                                    double maxLevel = accessFilter.maxSecurityLevel();
+                                    b.filter(f -> f.bool(lb -> lb
+                                            .minimumShouldMatch("1")
+                                            .should(sh -> sh.range(r -> r.number(nr -> nr
+                                                    .field("security_level")
+                                                    .lte(maxLevel))))
+                                            .should(sh -> sh.bool(nb -> nb
+                                                    .mustNot(mn -> mn.exists(e -> e.field("security_level")))))));
+
+                                    // 部门前置下推：无部门限制 或 命中用户部门 / 通配符
+                                    String userDept = DepartmentMatcher.normalizeSingle(accessFilter.userDepartment());
+                                    if (!DepartmentMatcher.WILDCARD_ALL.equals(userDept)
+                                            && !DepartmentMatcher.WILDCARD_STAR.equals(userDept)) {
+                                        List<FieldValue> deptValues = new ArrayList<>();
+                                        deptValues.add(FieldValue.of(DepartmentMatcher.WILDCARD_ALL));
+                                        deptValues.add(FieldValue.of(DepartmentMatcher.WILDCARD_STAR));
+                                        if (StrUtil.isNotBlank(userDept)) {
+                                            deptValues.add(FieldValue.of(userDept));
+                                        }
+                                        b.filter(f -> f.bool(db -> db
+                                                .minimumShouldMatch("1")
+                                                .should(sh -> sh.bool(nb -> nb
+                                                        .mustNot(mn -> mn.exists(e -> e.field("allowed_departments")))))
+                                                .should(sh -> sh.terms(t -> t
+                                                        .field("allowed_departments")
+                                                        .terms(tv -> tv.value(deptValues))))));
+                                    }
                                 }
                                 return b;
                             })),

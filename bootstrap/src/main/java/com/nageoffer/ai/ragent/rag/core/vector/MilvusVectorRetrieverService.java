@@ -18,8 +18,10 @@
 package com.nageoffer.ai.ragent.rag.core.vector;
 
 import cn.hutool.core.util.StrUtil;
+import com.nageoffer.ai.ragent.framework.security.DepartmentMatcher;
 import com.nageoffer.ai.ragent.rag.config.RAGDefaultProperties;
 import com.nageoffer.ai.ragent.rag.core.retrieval.RetrieveRequest;
+import com.nageoffer.ai.ragent.rag.core.security.AccessFilter;
 import com.nageoffer.ai.ragent.framework.convention.RetrievedChunk;
 import com.nageoffer.ai.ragent.infra.embedding.EmbeddingService;
 import io.milvus.v2.client.MilvusClientV2;
@@ -56,10 +58,11 @@ public class MilvusVectorRetrieverService implements VectorRetrieverService {
 
     @Override
     public List<RetrievedChunk> retrieveByVector(float[] vector, RetrieveRequest retrieveParam) {
-        // 单库/意图检索：在共享 collection 内按 collection_name 过滤；为空则检索全共享库
-        String filter = StrUtil.isBlank(retrieveParam.getCollectionName())
+        // 单库/意图检索：在共享 collection 内按 collection_name + 安全条件过滤
+        String baseFilter = StrUtil.isBlank(retrieveParam.getCollectionName())
                 ? null
-                : "collection_name == \"" + retrieveParam.getCollectionName() + "\"";
+                : "collection_name == \"" + escapeMilvusString(retrieveParam.getCollectionName()) + "\"";
+        String filter = buildAccessFilterExpression(baseFilter, retrieveParam.getAccessFilter());
         return searchShared(vector, filter, retrieveParam.getTopK());
     }
 
@@ -70,16 +73,59 @@ public class MilvusVectorRetrieverService implements VectorRetrieverService {
 
     @Override
     public List<RetrievedChunk> retrieveGlobal(String query, List<String> collectionNames, int candidateBudget) {
+        return retrieveGlobal(query, collectionNames, candidateBudget, null);
+    }
+
+    @Override
+    public List<RetrievedChunk> retrieveGlobal(String query,
+                                               List<String> collectionNames,
+                                               int candidateBudget,
+                                               AccessFilter accessFilter) {
         if (collectionNames == null || collectionNames.isEmpty()) {
             return List.of();
         }
         float[] norm = normalize(toArray(embeddingService.embed(query)));
-        // 全局检索：单次在共享 collection 内按 collection_name in [...] 跨库召回，替代逐库 fan-out
+        // 全局检索：单次在共享 collection 内按 collection_name in [...] + 安全条件下推召回
         String inList = collectionNames.stream()
-                .map(c -> "\"" + c + "\"")
+                .map(c -> "\"" + escapeMilvusString(c) + "\"")
                 .collect(Collectors.joining(", "));
-        String filter = "collection_name in [" + inList + "]";
+        String baseFilter = "collection_name in [" + inList + "]";
+        String filter = buildAccessFilterExpression(baseFilter, accessFilter);
         return searchShared(norm, filter, candidateBudget);
+    }
+
+    /**
+     * 拼接 Milvus 标量/JSON 安全前置过滤表达式（Pre-filtering）
+     */
+    public static String buildAccessFilterExpression(String baseFilter, AccessFilter accessFilter) {
+        if (accessFilter == null || !accessFilter.shouldEnforce()) {
+            return baseFilter;
+        }
+        StringBuilder expr = new StringBuilder();
+        if (StrUtil.isNotBlank(baseFilter)) {
+            expr.append("(").append(baseFilter).append(") && ");
+        }
+        expr.append("metadata[\"security_level\"] <= ").append(accessFilter.maxSecurityLevel());
+
+        String userDept = DepartmentMatcher.normalizeSingle(accessFilter.userDepartment());
+        if (!DepartmentMatcher.WILDCARD_ALL.equals(userDept) && !DepartmentMatcher.WILDCARD_STAR.equals(userDept)) {
+            if (StrUtil.isNotBlank(userDept)) {
+                String escaped = escapeMilvusString(userDept);
+                expr.append(" && (json_length(metadata[\"allowed_departments\"]) == 0")
+                        .append(" || array_contains(metadata[\"allowed_departments\"], \"").append(escaped).append("\")")
+                        .append(" || array_contains(metadata[\"allowed_departments\"], \"ALL\")")
+                        .append(" || array_contains(metadata[\"allowed_departments\"], \"*\"))");
+            } else {
+                expr.append(" && (json_length(metadata[\"allowed_departments\"]) == 0")
+                        .append(" || array_contains(metadata[\"allowed_departments\"], \"ALL\")")
+                        .append(" || array_contains(metadata[\"allowed_departments\"], \"*\"))");
+            }
+        }
+        return expr.toString();
+    }
+
+    private static String escapeMilvusString(String value) {
+        return value.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
     /**

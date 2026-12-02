@@ -61,4 +61,14 @@ public class KnowledgeDocumentUpdateRequest {
      * 定时表达式（cron）
      */
     private String scheduleCron;
+
+    /**
+     * 文档访问密级：1=公开, 2=内部, 3=机密, 4=绝密（为空表示继承知识库密级）
+     */
+    private Integer securityLevel;
+
+    /**
+     * 文档级允许访问的部门列表（逗号分隔，空表示继承知识库设置）
+     */
+    private String allowedDepartments;
 }

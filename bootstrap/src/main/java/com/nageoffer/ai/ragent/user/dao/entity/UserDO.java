@@ -54,6 +54,16 @@ public class UserDO {
      */
     private String role;
 
+    /**
+     * 用户访问密级：1=公开, 2=内部, 3=机密, 4=绝密
+     */
+    private Integer securityLevel;
+
+    /**
+     * 所属部门编码（如 HR / FINANCE / RD / ALL）
+     */
+    private String department;
+
     @TableField(fill = FieldFill.INSERT)
     private Date createTime;
 

@@ -27,10 +27,12 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 import type { KnowledgeBase, PageResult } from "@/services/knowledgeService";
-import { deleteKnowledgeBase, getKnowledgeBasesPage, renameKnowledgeBase } from "@/services/knowledgeService";
+import { deleteKnowledgeBase, getKnowledgeBasesPage, updateKnowledgeBase } from "@/services/knowledgeService";
 import { CreateKnowledgeBaseDialog } from "@/components/admin/CreateKnowledgeBaseDialog";
+import { SECURITY_LEVEL_OPTIONS, SecurityLevelBadge } from "@/components/common/SecurityLevelBadge";
 import { getErrorMessage } from "@/utils/error";
 import { cn } from "@/lib/utils";
 
@@ -53,6 +55,8 @@ export function KnowledgeListPage() {
     kb: null
   });
   const [renameValue, setRenameValue] = useState("");
+  const [editSecurityLevel, setEditSecurityLevel] = useState("1");
+  const [editAllowedDepartments, setEditAllowedDepartments] = useState("");
   const [stats, setStats] = useState({
     totalCount: 0,
     documentCount: 0,
@@ -156,6 +160,8 @@ export function KnowledgeListPage() {
   useEffect(() => {
     if (renameDialog.open) {
       setRenameValue(renameDialog.kb?.name || "");
+      setEditSecurityLevel(String(renameDialog.kb?.minSecurityLevel ?? 1));
+      setEditAllowedDepartments(renameDialog.kb?.allowedDepartments || "");
     }
   }, [renameDialog]);
 
@@ -227,17 +233,17 @@ export function KnowledgeListPage() {
       toast.error("请输入知识库名称");
       return;
     }
-    if (nextName === renameDialog.kb.name) {
-      setRenameDialog({ open: false, kb: null });
-      return;
-    }
     try {
-      await renameKnowledgeBase(renameDialog.kb.id, nextName);
-      toast.success("重命名成功");
+      await updateKnowledgeBase(renameDialog.kb.id, {
+        name: nextName,
+        minSecurityLevel: Number(editSecurityLevel) || 1,
+        allowedDepartments: editAllowedDepartments.trim(),
+      });
+      toast.success("更新成功，安全策略已同步生效");
       setRenameDialog({ open: false, kb: null });
       await loadKnowledgeBases(pageNo, keyword);
     } catch (error) {
-      toast.error(getErrorMessage(error, "重命名失败"));
+      toast.error(getErrorMessage(error, "更新失败"));
       console.error(error);
     }
   };
@@ -307,10 +313,11 @@ export function KnowledgeListPage() {
             <Table className="min-w-[980px]">
               <TableHeader>
                 <TableRow>
-                  <TableHead className="w-[200px]">名称</TableHead>
-                  <TableHead className="w-[180px]">Embedding模型</TableHead>
-                  <TableHead className="w-[220px]">Collection</TableHead>
-                  <TableHead className="w-[90px]">文档数</TableHead>
+                  <TableHead className="w-[180px]">名称</TableHead>
+                  <TableHead className="w-[160px]">Embedding模型</TableHead>
+                  <TableHead className="w-[180px]">Collection</TableHead>
+                  <TableHead className="w-[150px]">安全密级 / 部门</TableHead>
+                  <TableHead className="w-[80px]">文档数</TableHead>
                   <TableHead className="w-[120px]">负责人</TableHead>
                   <TableHead className="w-[160px]">创建时间</TableHead>
                   <TableHead className="w-[160px]">修改时间</TableHead>
@@ -343,6 +350,16 @@ export function KnowledgeListPage() {
                       ) : (
                         "-"
                       )}
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <SecurityLevelBadge level={kb.minSecurityLevel ?? 1} />
+                        {kb.allowedDepartments ? (
+                          <Badge variant="outline" className="text-xs font-normal text-slate-600">
+                            {kb.allowedDepartments}
+                          </Badge>
+                        ) : null}
+                      </div>
                     </TableCell>
                     <TableCell>{kb.documentCount ?? "-"}</TableCell>
                     <TableCell>{kb.createdBy || "-"}</TableCell>
@@ -404,12 +421,39 @@ export function KnowledgeListPage() {
       <Dialog open={renameDialog.open} onOpenChange={(open) => setRenameDialog({ open, kb: open ? renameDialog.kb : null })}>
         <DialogContent className="sm:max-w-[420px]" onOpenAutoFocus={(e) => e.preventDefault()} onCloseAutoFocus={(e) => { e.preventDefault(); requestAnimationFrame(() => (document.activeElement as HTMLElement)?.blur()); }}>
           <DialogHeader>
-            <DialogTitle>重命名知识库</DialogTitle>
-            <DialogDescription>修改知识库名称</DialogDescription>
+            <DialogTitle>编辑知识库</DialogTitle>
+            <DialogDescription>修改知识库名称与访问安全策略（保存后立即同步向量/关键词索引）</DialogDescription>
           </DialogHeader>
-          <div className="space-y-2">
-            <label className="text-sm font-medium">名称</label>
-            <Input value={renameValue} onChange={(event) => setRenameValue(event.target.value)} />
+          <div className="space-y-3">
+            <div className="space-y-2">
+              <label className="text-sm font-medium">名称</label>
+              <Input value={renameValue} onChange={(event) => setRenameValue(event.target.value)} />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <label className="text-sm font-medium">最低访问密级</label>
+                <Select value={editSecurityLevel} onValueChange={setEditSecurityLevel}>
+                  <SelectTrigger>
+                    <SelectValue placeholder="选择密级" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {SECURITY_LEVEL_OPTIONS.map((opt) => (
+                      <SelectItem key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <label className="text-sm font-medium">可见部门</label>
+                <Input
+                  value={editAllowedDepartments}
+                  onChange={(event) => setEditAllowedDepartments(event.target.value)}
+                  placeholder="留空不限，如 HR,FINANCE"
+                />
+              </div>
+            </div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setRenameDialog({ open: false, kb: null })}>

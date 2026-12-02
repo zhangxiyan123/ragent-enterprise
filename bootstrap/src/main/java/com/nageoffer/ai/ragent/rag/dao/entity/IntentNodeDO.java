@@ -86,6 +86,16 @@ public class IntentNodeDO {
     private String mcpToolId;
 
     /**
+     * 意图/工具最低访问密级：1=公开, 2=内部, 3=机密, 4=绝密
+     */
+    private Integer minSecurityLevel;
+
+    /**
+     * 允许触发该意图/工具的部门列表（逗号分隔，空表示不限部门）
+     */
+    private String allowedDepartments;
+
+    /**
      * 节点级检索 TopK（可选）
      * 为空时使用全局默认 TopK
      */

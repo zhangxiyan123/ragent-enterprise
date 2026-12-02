@@ -116,6 +116,21 @@ public class KnowledgeDocumentVO {
     private String status;
 
     /**
+     * 文档访问密级（为空时继承知识库密级）
+     */
+    private Integer securityLevel;
+
+    /**
+     * 文档生效访问密级（max(kb, doc)）
+     */
+    private Integer effectiveSecurityLevel;
+
+    /**
+     * 文档级允许访问的部门列表（逗号分隔）
+     */
+    private String allowedDepartments;
+
+    /**
      * 创建人
      */
     private String createdBy;

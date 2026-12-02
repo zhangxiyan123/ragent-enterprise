@@ -5,6 +5,8 @@ export interface KnowledgeBase {
   name: string;
   embeddingModel: string;
   collectionName: string;
+  minSecurityLevel?: number | null;
+  allowedDepartments?: string | null;
   createdBy?: string | null;
   documentCount?: number;
   createTime?: string;
@@ -29,6 +31,9 @@ export interface KnowledgeDocument {
   chunkConfig?: string | null;
   pipelineId?: string | number | null;
   status?: string | null;
+  securityLevel?: number | null;
+  effectiveSecurityLevel?: number | null;
+  allowedDepartments?: string | null;
   createdBy?: string | null;
   updatedBy?: string | null;
   createTime?: string | null;
@@ -89,6 +94,8 @@ export interface PageResult<T> {
 export interface KnowledgeBaseUpdatePayload {
   name?: string;
   embeddingModel?: string;
+  minSecurityLevel?: number;
+  allowedDepartments?: string;
 }
 
 export interface KnowledgeDocumentPageParams {
@@ -108,6 +115,8 @@ export interface KnowledgeDocumentUploadPayload {
   chunkStrategy?: string;
   chunkConfig?: string | null;
   pipelineId?: string | null;
+  securityLevel?: number | null;
+  allowedDepartments?: string | null;
 }
 
 export interface KnowledgeChunkPageParams {
@@ -229,6 +238,12 @@ export const uploadDocument = async (
   if (payload.pipelineId) {
     formData.append("pipelineId", payload.pipelineId);
   }
+  if (payload.securityLevel !== undefined && payload.securityLevel !== null) {
+    formData.append("securityLevel", String(payload.securityLevel));
+  }
+  if (payload.allowedDepartments) {
+    formData.append("allowedDepartments", payload.allowedDepartments);
+  }
   return api.post<KnowledgeDocument, KnowledgeDocument>(`/knowledge-base/${kbId}/docs/upload`, formData, {
     headers: {
       "Content-Type": "multipart/form-data"
@@ -249,6 +264,8 @@ export const updateDocument = async (docId: string, data: {
   sourceLocation?: string;
   scheduleEnabled?: number;
   scheduleCron?: string;
+  securityLevel?: number;
+  allowedDepartments?: string;
 }): Promise<void> => {
   await api.put(`/knowledge-base/docs/${docId}`, data);
 };

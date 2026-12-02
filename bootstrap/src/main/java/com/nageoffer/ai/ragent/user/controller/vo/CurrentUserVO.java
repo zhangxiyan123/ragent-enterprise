@@ -33,4 +33,12 @@ public class CurrentUserVO {
     private String role;
 
     private String avatar;
+
+    private Integer securityLevel;
+
+    private String department;
+
+    public CurrentUserVO(String userId, String username, String role, String avatar) {
+        this(userId, username, role, avatar, 1, null);
+    }
 }

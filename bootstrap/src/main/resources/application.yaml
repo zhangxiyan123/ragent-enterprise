@@ -168,6 +168,12 @@ rag:
     enabled: true
     max-error-length: 1000
 
+  # 企业级多密级与部门权限控制配置（RBAC + ABAC）
+  security:
+    access-control-enabled: true          # 开启知识库/文档/图谱/MCP全链路权限隔离
+    admin-bypass-data-acl: true           # admin 角色是否默认穿透数据密级与部门限制
+    fail-closed-on-missing-metadata: true # 纵深防御后置校验遇到未知归属片段时默认拒绝放行
+
   # 图片解析（图生文）配置
   # 产出一段自包含的知识文本：既说清"图是什么"，又完整保留所有文字与层级
   image-parse:

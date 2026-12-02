@@ -59,6 +59,16 @@ public class KnowledgeBaseDO {
     private String collectionName;
 
     /**
+     * 知识库最低访问密级：1=公开, 2=内部, 3=机密, 4=绝密
+     */
+    private Integer minSecurityLevel;
+
+    /**
+     * 允许访问的部门列表（逗号分隔，空表示不限部门）
+     */
+    private String allowedDepartments;
+
+    /**
      * 创建人
      */
     private String createdBy;

@@ -17,6 +17,7 @@
 
 package com.nageoffer.ai.ragent.knowledge.controller;
 
+import cn.dev33.satoken.annotation.SaCheckRole;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.nageoffer.ai.ragent.knowledge.controller.request.KnowledgeDocumentPageRequest;
@@ -57,6 +58,7 @@ import java.util.Map;
  * 知识库文档管理控制器
  * 提供文档的上传、分块、删除、查询、启用/禁用等功能
  */
+@SaCheckRole("admin")
 @RestController
 @RequiredArgsConstructor
 @Validated

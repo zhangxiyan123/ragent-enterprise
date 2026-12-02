@@ -67,4 +67,18 @@ public interface VectorStoreService {
      * @param chunkIds       chunk 唯一标识列表
      */
     void deleteChunksByIds(String collectionName, List<String> chunkIds);
+
+    /**
+     * 实时同步文档的安全元数据（密级与允许部门）到向量索引，无需重算 Embedding
+     *
+     * @param collectionName     知识库 collectionName
+     * @param docId              文档 ID
+     * @param securityLevel      生效密级（1~4）
+     * @param allowedDepartments 允许访问的部门列表（空表示不限部门）
+     */
+    default void updateDocumentSecurityMetadata(String collectionName,
+                                                String docId,
+                                                int securityLevel,
+                                                List<String> allowedDepartments) {
+    }
 }

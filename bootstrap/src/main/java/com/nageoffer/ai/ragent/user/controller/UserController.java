@@ -59,7 +59,9 @@ public class UserController {
                 user.getUserId(),
                 user.getUsername(),
                 user.getRole(),
-                user.getAvatar()
+                user.getAvatar(),
+                UserContext.getSecurityLevel(),
+                user.getDepartment()
         ));
     }
 

@@ -207,6 +207,12 @@ public class MilvusVectorStoreService implements VectorStoreService {
         // collection_name 已提升为顶层标量字段，不再冗余写入 metadata
         metadata.addProperty("doc_id", docId);
         metadata.addProperty("chunk_index", chunk.getIndex());
+        if (!metadata.has("security_level")) {
+            metadata.addProperty("security_level", 1);
+        }
+        if (!metadata.has("allowed_departments")) {
+            metadata.add("allowed_departments", new JsonArray());
+        }
         return metadata;
     }
 

@@ -29,6 +29,8 @@ import com.nageoffer.ai.ragent.audit.support.BizChangeLogContext;
 import com.nageoffer.ai.ragent.framework.context.LoginUser;
 import com.nageoffer.ai.ragent.framework.context.UserContext;
 import com.nageoffer.ai.ragent.framework.exception.ClientException;
+import com.nageoffer.ai.ragent.framework.security.DepartmentMatcher;
+import com.nageoffer.ai.ragent.framework.security.SecurityLevel;
 import com.nageoffer.ai.ragent.user.controller.request.ChangePasswordRequest;
 import com.nageoffer.ai.ragent.user.controller.request.UserCreateRequest;
 import com.nageoffer.ai.ragent.user.controller.request.UserPageRequest;
@@ -89,12 +91,16 @@ public class UserServiceImpl implements UserService {
             throw new ClientException("默认管理员用户名不可用");
         }
         role = normalizeRole(role);
+        int securityLevel = normalizeSecurityLevel(requestParam.getSecurityLevel(), role);
+        String department = DepartmentMatcher.normalizeSingle(requestParam.getDepartment());
         ensureUsernameAvailable(username, null);
 
         UserDO record = UserDO.builder()
                 .username(username)
                 .password(password)
                 .role(role)
+                .securityLevel(securityLevel)
+                .department(department)
                 .avatar(StrUtil.trimToNull(requestParam.getAvatar()))
                 .build();
         userMapper.insert(record);
@@ -132,6 +138,14 @@ public class UserServiceImpl implements UserService {
 
         if (requestParam.getRole() != null) {
             record.setRole(normalizeRole(requestParam.getRole()));
+        }
+
+        if (requestParam.getSecurityLevel() != null) {
+            record.setSecurityLevel(validateSecurityLevel(requestParam.getSecurityLevel()));
+        }
+
+        if (requestParam.getDepartment() != null) {
+            record.setDepartment(DepartmentMatcher.normalizeSingle(requestParam.getDepartment()));
         }
 
         if (requestParam.getAvatar() != null) {
@@ -248,11 +262,32 @@ public class UserServiceImpl implements UserService {
         return stored.equals(input);
     }
 
+    private int normalizeSecurityLevel(Integer securityLevel, String role) {
+        if (securityLevel == null) {
+            return UserRole.ADMIN.getCode().equalsIgnoreCase(role)
+                    ? SecurityLevel.SECRET.getCode()
+                    : SecurityLevel.PUBLIC.getCode();
+        }
+        return validateSecurityLevel(securityLevel);
+    }
+
+    private int validateSecurityLevel(Integer securityLevel) {
+        if (!SecurityLevel.isValid(securityLevel)) {
+            throw new ClientException("访问密级不合法，必须为 1(公开)~4(绝密)");
+        }
+        return securityLevel;
+    }
+
     private UserVO toVO(UserDO record) {
+        int level = (record.getSecurityLevel() == null && UserRole.ADMIN.getCode().equalsIgnoreCase(record.getRole()))
+                ? SecurityLevel.SECRET.getCode()
+                : SecurityLevel.normalize(record.getSecurityLevel());
         return UserVO.builder()
                 .id(String.valueOf(record.getId()))
                 .username(record.getUsername())
                 .role(record.getRole())
+                .securityLevel(level)
+                .department(DepartmentMatcher.normalizeSingle(record.getDepartment()))
                 .avatar(record.getAvatar())
                 .createTime(record.getCreateTime())
                 .updateTime(record.getUpdateTime())

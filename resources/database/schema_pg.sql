@@ -9,14 +9,16 @@ CREATE EXTENSION IF NOT EXISTS vector;
 -- ============================================
 
 CREATE TABLE t_user (
-    id           VARCHAR(20)  NOT NULL PRIMARY KEY,
-    username     VARCHAR(64)  NOT NULL,
-    password     VARCHAR(128) NOT NULL,
-    role         VARCHAR(32)  NOT NULL,
-    avatar       VARCHAR(128),
-    create_time  TIMESTAMP  DEFAULT CURRENT_TIMESTAMP,
-    update_time  TIMESTAMP  DEFAULT CURRENT_TIMESTAMP,
-    deleted      SMALLINT     DEFAULT 0,
+    id             VARCHAR(20)  NOT NULL PRIMARY KEY,
+    username       VARCHAR(64)  NOT NULL,
+    password       VARCHAR(128) NOT NULL,
+    role           VARCHAR(32)  NOT NULL,
+    security_level SMALLINT     NOT NULL DEFAULT 1,
+    department     VARCHAR(64),
+    avatar         VARCHAR(128),
+    create_time    TIMESTAMP  DEFAULT CURRENT_TIMESTAMP,
+    update_time    TIMESTAMP  DEFAULT CURRENT_TIMESTAMP,
+    deleted        SMALLINT     DEFAULT 0,
     CONSTRAINT uk_user_username UNIQUE (username)
 );
 COMMENT ON TABLE t_user IS '系统用户表';
@@ -160,15 +162,17 @@ COMMENT ON COLUMN t_biz_change_log.create_time IS '创建时间';
 -- ============================================
 
 CREATE TABLE t_knowledge_base (
-    id              VARCHAR(20)       NOT NULL PRIMARY KEY,
-    name            VARCHAR(128) NOT NULL,
-    embedding_model VARCHAR(64)  NOT NULL,
-    collection_name VARCHAR(64) NOT NULL,
-    created_by      VARCHAR(20)  NOT NULL,
-    updated_by      VARCHAR(20),
-    create_time     TIMESTAMP  NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    update_time     TIMESTAMP  NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    deleted         SMALLINT     NOT NULL DEFAULT 0,
+    id                  VARCHAR(20)       NOT NULL PRIMARY KEY,
+    name                VARCHAR(128) NOT NULL,
+    embedding_model     VARCHAR(64)  NOT NULL,
+    collection_name     VARCHAR(64) NOT NULL,
+    min_security_level  SMALLINT     NOT NULL DEFAULT 1,
+    allowed_departments VARCHAR(512),
+    created_by          VARCHAR(20)  NOT NULL,
+    updated_by          VARCHAR(20),
+    create_time         TIMESTAMP  NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    update_time         TIMESTAMP  NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    deleted             SMALLINT     NOT NULL DEFAULT 0,
     CONSTRAINT uk_collection_name UNIQUE (collection_name)
 );
 CREATE INDEX idx_kb_name ON t_knowledge_base (name);
@@ -190,9 +194,11 @@ CREATE TABLE t_knowledge_document (
     schedule_enabled SMALLINT,
     schedule_cron    VARCHAR(64),
     chunk_strategy   VARCHAR(32),
-    chunk_config     JSONB,
-    pipeline_id      VARCHAR(20),
-    created_by       VARCHAR(20)   NOT NULL,
+    chunk_config        JSONB,
+    pipeline_id         VARCHAR(20),
+    security_level      SMALLINT,
+    allowed_departments VARCHAR(512),
+    created_by          VARCHAR(20)   NOT NULL,
     updated_by       VARCHAR(20),
     create_time      TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP,
     update_time      TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -303,6 +309,8 @@ CREATE TABLE t_intent_node (
     collection_name       VARCHAR(128),
     top_k                 INTEGER,
     mcp_tool_id           VARCHAR(128),
+    min_security_level    SMALLINT     NOT NULL DEFAULT 1,
+    allowed_departments   VARCHAR(512),
     kind                  SMALLINT     NOT NULL DEFAULT 0,
     prompt_snippet        TEXT,
     prompt_template       TEXT,

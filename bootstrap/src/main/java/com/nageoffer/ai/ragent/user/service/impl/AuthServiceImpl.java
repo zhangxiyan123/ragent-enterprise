@@ -25,6 +25,8 @@ import com.nageoffer.ai.ragent.user.controller.vo.LoginVO;
 import com.nageoffer.ai.ragent.user.dao.entity.UserDO;
 import com.nageoffer.ai.ragent.user.dao.mapper.UserMapper;
 import com.nageoffer.ai.ragent.framework.exception.ClientException;
+import com.nageoffer.ai.ragent.framework.security.DepartmentMatcher;
+import com.nageoffer.ai.ragent.framework.security.SecurityLevel;
 import com.nageoffer.ai.ragent.user.service.AuthService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -54,7 +56,17 @@ public class AuthServiceImpl implements AuthService {
         String loginId = user.getId().toString();
         StpUtil.login(loginId);
         String avatar = StrUtil.isBlank(user.getAvatar()) ? DEFAULT_AVATAR_URL : user.getAvatar();
-        return new LoginVO(loginId, user.getRole(), StpUtil.getTokenValue(), avatar);
+        int level = (user.getSecurityLevel() == null && "admin".equalsIgnoreCase(user.getRole()))
+                ? SecurityLevel.SECRET.getCode()
+                : SecurityLevel.normalize(user.getSecurityLevel());
+        return new LoginVO(
+                loginId,
+                user.getRole(),
+                StpUtil.getTokenValue(),
+                avatar,
+                level,
+                DepartmentMatcher.normalizeSingle(user.getDepartment())
+        );
     }
 
     @Override

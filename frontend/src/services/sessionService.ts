@@ -1,4 +1,5 @@
 import { api } from "@/services/api";
+import type { SourceCitation } from "@/types";
 
 export interface ConversationVO {
   conversationId: string;
@@ -14,6 +15,7 @@ export interface ConversationMessageVO {
   thinkingContent?: string | null;
   thinkingDuration?: number | null;
   vote: number | null;
+  citations?: SourceCitation[] | null;
   createTime?: string;
 }
 

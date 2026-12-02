@@ -21,10 +21,12 @@ import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import com.nageoffer.ai.ragent.framework.convention.ChatMessage;
 import com.nageoffer.ai.ragent.framework.convention.ChatRequest;
+import com.nageoffer.ai.ragent.framework.convention.SourceCitation;
 import com.nageoffer.ai.ragent.infra.chat.LLMService;
 import com.nageoffer.ai.ragent.infra.chat.StreamCallback;
 import com.nageoffer.ai.ragent.infra.chat.StreamCancellationHandle;
 import com.nageoffer.ai.ragent.rag.config.ReliabilityProperties;
+import com.nageoffer.ai.ragent.rag.core.citation.CitationBuilderService;
 import com.nageoffer.ai.ragent.rag.core.guidance.GuidanceDecision;
 import com.nageoffer.ai.ragent.rag.core.guidance.IntentGuidanceService;
 import com.nageoffer.ai.ragent.rag.core.guidance.ToolRequestResolution;
@@ -88,6 +90,7 @@ public class StreamChatPipeline {
     private InputGuardrailService inputGuardrailService;
     private PiiRedactionService piiRedactionService;
     private KnowledgeAccessPolicy accessPolicy;
+    private CitationBuilderService citationBuilderService;
 
     @Autowired
     public void setReliabilityProperties(ReliabilityProperties reliability) {
@@ -112,6 +115,11 @@ public class StreamChatPipeline {
     @Autowired(required = false)
     public void setAccessPolicy(KnowledgeAccessPolicy accessPolicy) {
         this.accessPolicy = accessPolicy;
+    }
+
+    @Autowired(required = false)
+    public void setCitationBuilderService(CitationBuilderService citationBuilderService) {
+        this.citationBuilderService = citationBuilderService;
     }
 
     /**
@@ -311,6 +319,8 @@ public class StreamChatPipeline {
     }
 
     private void streamRagResponse(StreamChatContext ctx, RetrievalContext retrievalCtx) {
+        emitCitations(ctx, retrievalCtx);
+
         // 聚合所有意图用于 prompt 规划
         IntentGroup mergedGroup = intentResolver.mergeIntentGroup(ctx.getSubIntents());
 
@@ -413,6 +423,16 @@ public class StreamChatPipeline {
         }
         emitEvaluation(streamCtx, "RAG");
         return llmService.streamChat(chatRequest, wrapWithPiiRedactionIfNeeded(streamCtx.getCallback()));
+    }
+
+    private void emitCitations(StreamChatContext ctx, RetrievalContext retrievalCtx) {
+        if (citationBuilderService == null || ctx.getCallback() == null || retrievalCtx == null) {
+            return;
+        }
+        List<SourceCitation> citations = citationBuilderService.build(retrievalCtx);
+        if (CollUtil.isNotEmpty(citations)) {
+            ctx.getCallback().onSources(citations);
+        }
     }
 
     private void emitEvaluation(StreamChatContext ctx, String mode) {

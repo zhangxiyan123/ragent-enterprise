@@ -60,4 +60,9 @@ public class ConversationMessageBO {
      * 深度思考耗时（秒）
      */
     private Integer thinkingDuration;
+
+    /**
+     * 结构化知识引用溯源列表（JSON 数组）
+     */
+    private String citationsJson;
 }

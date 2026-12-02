@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { toast } from "sonner";
 
-import type { CompletionPayload, FeedbackValue, Message, MessageDeltaPayload, Session } from "@/types";
+import type { CompletionPayload, FeedbackValue, Message, MessageDeltaPayload, Session, SourceCitation } from "@/types";
 import {
   listMessages,
   listSessions,
@@ -191,6 +191,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         isDeepThinking: Boolean(item.thinkingContent),
         createdAt: item.createTime,
         feedback: mapVoteToFeedback(item.vote),
+        sources: item.citations || undefined,
         status: "done"
       }));
       set({ messages: mapped });
@@ -297,6 +298,17 @@ export const useChatStore = create<ChatState>((set, get) => ({
         if (!payload || typeof payload !== "object") return;
         if (payload.type !== "think") return;
         get().appendThinkingContent(payload.delta);
+      },
+      onSources: (payload: SourceCitation[]) => {
+        if (get().streamingMessageId !== assistantId) return;
+        if (!Array.isArray(payload) || payload.length === 0) return;
+        set((state) => ({
+          messages: state.messages.map((message) =>
+            message.id === state.streamingMessageId
+              ? { ...message, sources: payload }
+              : message
+          )
+        }));
       },
       onReject: (payload: MessageDeltaPayload) => {
         if (!payload || typeof payload !== "object") return;

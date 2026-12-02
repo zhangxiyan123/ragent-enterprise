@@ -21,6 +21,8 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.util.List;
+
 /**
  * 对话消息实体
  *
@@ -95,9 +97,21 @@ public class ChatMessage {
      */
     private Integer thinkingDuration;
 
+    /**
+     * 结构化知识引用溯源列表（仅 ASSISTANT 角色可能携带）
+     */
+    private List<SourceCitation> citations;
+
     public ChatMessage(Role role, String content) {
         this.role = role;
         this.content = content;
+    }
+
+    public ChatMessage(Role role, String content, String thinkingContent, Integer thinkingDuration) {
+        this.role = role;
+        this.content = content;
+        this.thinkingContent = thinkingContent;
+        this.thinkingDuration = thinkingDuration;
     }
 
     /**

@@ -17,7 +17,10 @@
 
 package com.nageoffer.ai.ragent.rag.core.security.guardrail;
 
+import com.nageoffer.ai.ragent.framework.convention.SourceCitation;
 import com.nageoffer.ai.ragent.infra.chat.StreamCallback;
+
+import java.util.List;
 
 /**
  * 流式 PII 脱敏回调装饰器
@@ -62,6 +65,11 @@ public class StreamingPiiRedactionCallback implements StreamCallback {
         if (!ready.isEmpty()) {
             delegate.onThinking(ready);
         }
+    }
+
+    @Override
+    public synchronized void onSources(List<SourceCitation> sources) {
+        delegate.onSources(sources);
     }
 
     @Override

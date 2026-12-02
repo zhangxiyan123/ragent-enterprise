@@ -19,6 +19,7 @@ package com.nageoffer.ai.ragent.rag.core.memory;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nageoffer.ai.ragent.rag.config.MemoryProperties;
 import com.nageoffer.ai.ragent.rag.controller.vo.ConversationMessageVO;
 import com.nageoffer.ai.ragent.framework.convention.ChatMessage;
@@ -41,6 +42,7 @@ public class JdbcConversationMemoryStore implements ConversationMemoryStore {
     private final ConversationService conversationService;
     private final ConversationMessageService conversationMessageService;
     private final MemoryProperties memoryProperties;
+    private static final ObjectMapper CITATION_MAPPER = new ObjectMapper();
 
     public JdbcConversationMemoryStore(ConversationService conversationService,
                                        ConversationMessageService conversationMessageService,
@@ -73,6 +75,14 @@ public class JdbcConversationMemoryStore implements ConversationMemoryStore {
 
     @Override
     public String append(String conversationId, String userId, ChatMessage message) {
+        String citationsJson = null;
+        if (CollUtil.isNotEmpty(message.getCitations())) {
+            try {
+                citationsJson = CITATION_MAPPER.writeValueAsString(message.getCitations());
+            } catch (Exception e) {
+                log.warn("序列化引用溯源失败，忽略落库", e);
+            }
+        }
         ConversationMessageBO conversationMessage = ConversationMessageBO.builder()
                 .conversationId(conversationId)
                 .userId(userId)
@@ -80,6 +90,7 @@ public class JdbcConversationMemoryStore implements ConversationMemoryStore {
                 .content(message.getContent())
                 .thinkingContent(message.getThinkingContent())
                 .thinkingDuration(message.getThinkingDuration())
+                .citationsJson(citationsJson)
                 .build();
         String messageId = conversationMessageService.addMessage(conversationMessage);
 

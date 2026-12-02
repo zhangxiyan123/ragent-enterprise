@@ -22,6 +22,19 @@ export interface Session {
   lastTime?: string;
 }
 
+export interface SourceCitation {
+  index: number;
+  chunkId?: string | null;
+  docId?: string | null;
+  docName: string;
+  kbId?: string | null;
+  kbName?: string | null;
+  chunkIndex?: number | null;
+  securityLevel?: number | null;
+  score?: number | null;
+  snippet: string;
+}
+
 export interface Message {
   id: string;
   role: Role;
@@ -33,6 +46,7 @@ export interface Message {
   createdAt?: string;
   feedback?: FeedbackValue;
   status?: MessageStatus;
+  sources?: SourceCitation[];
 }
 
 export interface StreamMetaPayload {

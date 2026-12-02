@@ -20,6 +20,9 @@ package com.nageoffer.ai.ragent.rag.service.impl;
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.nageoffer.ai.ragent.framework.convention.SourceCitation;
 import com.nageoffer.ai.ragent.rag.controller.vo.ConversationMessageVO;
 import com.nageoffer.ai.ragent.rag.dao.entity.ConversationDO;
 import com.nageoffer.ai.ragent.rag.dao.entity.ConversationMessageDO;
@@ -48,6 +51,7 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
     private final ConversationSummaryMapper conversationSummaryMapper;
     private final ConversationMapper conversationMapper;
     private final MessageFeedbackService feedbackService;
+    private static final ObjectMapper CITATION_MAPPER = new ObjectMapper();
 
     @Override
     public String addMessage(ConversationMessageBO conversationMessage) {
@@ -105,6 +109,7 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
                     .thinkingContent(record.getThinkingContent())
                     .thinkingDuration(record.getThinkingDuration())
                     .vote(votesByMessageId.get(record.getId()))
+                    .citations(parseCitations(record.getCitationsJson()))
                     .createTime(record.getCreateTime())
                     .build();
             result.add(vo);
@@ -117,5 +122,17 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
     public void addMessageSummary(ConversationSummaryBO conversationSummary) {
         ConversationSummaryDO conversationSummaryDO = BeanUtil.toBean(conversationSummary, ConversationSummaryDO.class);
         conversationSummaryMapper.insert(conversationSummaryDO);
+    }
+
+    private List<SourceCitation> parseCitations(String citationsJson) {
+        if (StrUtil.isBlank(citationsJson)) {
+            return null;
+        }
+        try {
+            return CITATION_MAPPER.readValue(citationsJson, new TypeReference<>() {
+            });
+        } catch (Exception e) {
+            return null;
+        }
     }
 }

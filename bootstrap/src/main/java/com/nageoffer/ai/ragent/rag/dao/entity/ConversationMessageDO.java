@@ -80,6 +80,11 @@ public class ConversationMessageDO {
     private Integer thinkingDuration;
 
     /**
+     * 结构化知识引用溯源列表（JSON 数组）
+     */
+    private String citationsJson;
+
+    /**
      * 创建时间，自动填充
      */
     @TableField(fill = FieldFill.INSERT)

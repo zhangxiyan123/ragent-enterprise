@@ -64,7 +64,7 @@ rag:
     type: pg  # 可选 milvus / pg
 
   keyword:
-    type: none  # 可选 none / es
+    type: es  # 可选 none / es
     es:
       uris: http://127.0.0.1:9200
       index: rag_keyword_store  # 全库共享索引，按 collection_name 字段区分知识库
@@ -91,6 +91,9 @@ rag:
 
   query-rewrite:
     enabled: true
+    # 首轮明确的单一问题只做术语归一化，不额外调用一次 LLM；追问、指代、多问句仍走完整改写。
+    fast-path:
+      enabled: true
 
   rerank:
     enabled: true
@@ -143,7 +146,7 @@ rag:
           single-intent-supplement-threshold: 0.8  # 仅单个 KB 意图且分数低于此值 → 走全局作用域兜底
           candidate-budget: 0                    # 全局作用域取数上限；0=跟随 rerank-candidate-limit（超出即被下游截断属空转），确需更宽跨库广度时填正值
       keyword:
-        enabled: false      # mode 已移除，固定为「有 KB 意图收窄命中库、无意图全局兜底」
+        enabled: true       # mode 已移除，固定为「有 KB 意图收窄命中库、无意图全局兜底」
       graph:
         enabled: false    # 图谱检索通道开关：false 不参与问答召回（后端仍在，后台可视化照常）；置 true 前需先开 rag.graph.type=lightrag
       web-search:
@@ -227,9 +230,9 @@ ai:
         model: qwen3-max
         supports-thinking: true
         priority: 3
-      - id: glm-4.7
+      - id: glm-5.2
         provider: siliconflow
-        model: Pro/zai-org/GLM-4.7
+        model: zai-org/GLM-5.2
         supports-thinking: true
         priority: 4
       - id: gpt-5.4
@@ -287,7 +290,9 @@ mineru:
   language: ch
   concurrency-limit: 5
   semaphore-name: rag:mineru:parse
-  max-wait-seconds: 30
+  # Long-PDF batches can legitimately occupy all five MinerU permits for more
+  # than 30 seconds. Queue rather than marking the later documents failed.
+  max-wait-seconds: 300
   lease-seconds: 900
 
 sa-token:

@@ -31,20 +31,33 @@ public class GuidanceDecision {
         PROMPT
     }
 
+    public enum Reason {
+        NONE,
+        AMBIGUOUS_KB,
+        MISSING_OBJECT,
+        UNSUPPORTED_ACTION
+    }
+
     private final Action action;
     private final String prompt;
+    private final Reason reason;
 
-    private GuidanceDecision(Action action, String prompt) {
+    private GuidanceDecision(Action action, String prompt, Reason reason) {
         this.action = action;
         this.prompt = prompt;
+        this.reason = reason;
     }
 
     public static GuidanceDecision none() {
-        return new GuidanceDecision(Action.NONE, null);
+        return new GuidanceDecision(Action.NONE, null, Reason.NONE);
     }
 
     public static GuidanceDecision prompt(String prompt) {
-        return new GuidanceDecision(Action.PROMPT, prompt);
+        return prompt(prompt, Reason.AMBIGUOUS_KB);
+    }
+
+    public static GuidanceDecision prompt(String prompt, Reason reason) {
+        return new GuidanceDecision(Action.PROMPT, prompt, reason);
     }
 
     public boolean isPrompt() {

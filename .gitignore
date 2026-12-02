@@ -47,3 +47,25 @@ resources/docker/graphrag/.env
 ### Tmp Out ###
 .output/
 docs/temp
+/.tmp-uds/
+
+### JVM Crash & Local Scratch Logs ###
+hs_err_pid*.log
+replay_pid*.log
+/tmp/
+/output/
+/artifacts/
+/.codex_resume_review/
+/.codex_tmp/
+/.codex/
+/.claude/
+/.agents/
+
+### Local Study Notes (keep untracked) ###
+/huawei_exam_guide/
+/resume_qa/
+/Ragent*.md
+/datasets/
+/docs/interview/
+/docs/superpowers/
+/docs/experiments/

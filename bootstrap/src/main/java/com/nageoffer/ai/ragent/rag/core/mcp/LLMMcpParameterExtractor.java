@@ -93,7 +93,8 @@ public class LLMMcpParameterExtractor implements McpParameterExtractor {
                     .thinking(false)
                     .build();
             raw = llmService.chat(request);
-            log.info("MCP 参数提取 LLM 响应: {}", raw);
+            log.debug("MCP 参数提取 LLM 响应已接收, toolId: {}, responseChars: {}",
+                    tool.name(), raw == null ? 0 : raw.length());
 
             // 解析 JSON 响应
             Map<String, Object> extracted = parseJsonResponse(raw, tool);
@@ -101,12 +102,13 @@ public class LLMMcpParameterExtractor implements McpParameterExtractor {
             // 填充默认值
             fillDefaults(extracted, tool);
 
-            log.info("MCP 参数提取完成, toolId: {}, 使用自定义提示词: {}, 参数: {}",
-                    tool.name(), StrUtil.isNotBlank(customPromptTemplate), extracted);
+            log.info("MCP 参数提取完成, toolId: {}, 使用自定义提示词: {}, 参数名: {}",
+                    tool.name(), StrUtil.isNotBlank(customPromptTemplate), extracted.keySet());
 
             return extracted;
         } catch (JsonSyntaxException e) {
-            log.warn("MCP 参数提取-JSON解析失败, toolId: {}, 响应: {}", tool.name(), raw, e);
+            log.warn("MCP 参数提取-JSON解析失败, toolId: {}, responseChars: {}",
+                    tool.name(), raw == null ? 0 : raw.length(), e);
             return buildDefaultParameters(tool);
         } catch (Exception e) {
             log.error("MCP 参数提取异常, toolId: {}", tool.name(), e);

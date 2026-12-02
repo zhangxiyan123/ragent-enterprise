@@ -21,6 +21,8 @@ import com.alibaba.ttl.TransmittableThreadLocal;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * RAG Trace 上下文
@@ -37,6 +39,12 @@ public final class RagTraceContext {
         @Override
         public Deque<String> copy(Deque<String> parentValue) {
             return parentValue == null ? null : new ArrayDeque<>(parentValue);
+        }
+    };
+    private static final TransmittableThreadLocal<Map<String, String>> NODE_EXTRA_DATA = new TransmittableThreadLocal<>() {
+        @Override
+        public Map<String, String> copy(Map<String, String> parentValue) {
+            return parentValue == null ? null : new HashMap<>(parentValue);
         }
     };
 
@@ -89,9 +97,40 @@ public final class RagTraceContext {
         }
     }
 
+    /**
+     * Attach an already-sanitized payload to the active node. Raw method arguments and
+     * results must never be placed here; sanitization belongs to the application policy.
+     */
+    public static void setCurrentNodeExtraData(String extraData) {
+        String nodeId = currentNodeId();
+        if (nodeId == null || extraData == null) {
+            return;
+        }
+        Map<String, String> payloads = NODE_EXTRA_DATA.get();
+        if (payloads == null) {
+            payloads = new HashMap<>();
+            NODE_EXTRA_DATA.set(payloads);
+        }
+        payloads.put(nodeId, extraData);
+    }
+
+    public static String takeCurrentNodeExtraData() {
+        String nodeId = currentNodeId();
+        Map<String, String> payloads = NODE_EXTRA_DATA.get();
+        if (nodeId == null || payloads == null) {
+            return null;
+        }
+        String extraData = payloads.remove(nodeId);
+        if (payloads.isEmpty()) {
+            NODE_EXTRA_DATA.remove();
+        }
+        return extraData;
+    }
+
     public static void clear() {
         TRACE_ID.remove();
         TASK_ID.remove();
         NODE_STACK.remove();
+        NODE_EXTRA_DATA.remove();
     }
 }

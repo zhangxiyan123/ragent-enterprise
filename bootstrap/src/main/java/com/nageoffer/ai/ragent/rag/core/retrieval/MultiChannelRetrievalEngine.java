@@ -25,12 +25,16 @@ import com.nageoffer.ai.ragent.rag.core.retrieval.channel.SearchChannelResult;
 import com.nageoffer.ai.ragent.rag.core.retrieval.channel.SearchContext;
 import com.nageoffer.ai.ragent.rag.core.retrieval.postprocessor.SearchResultPostProcessor;
 import com.nageoffer.ai.ragent.rag.dto.SubQuestionIntent;
+import com.nageoffer.ai.ragent.rag.eval.ChatEvaluationContext;
+import com.nageoffer.ai.ragent.rag.trace.TracePayloadRecorder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
@@ -52,6 +56,7 @@ public class MultiChannelRetrievalEngine {
     private final List<SearchChannel> searchChannels;
     private final List<SearchResultPostProcessor> postProcessors;
     private final Executor ragRetrievalExecutor;
+    private final TracePayloadRecorder tracePayloadRecorder;
 
     /**
      * 执行多通道检索（仅 KB 场景）
@@ -68,11 +73,14 @@ public class MultiChannelRetrievalEngine {
         // 【阶段1：多通道并行检索】
         List<SearchChannelResult> channelResults = executeSearchChannels(context);
         if (CollUtil.isEmpty(channelResults)) {
+            recordTracePayload(List.of(), List.of(), budget);
             return List.of();
         }
 
         // 【阶段2：后置处理器链】
-        return executePostProcessors(channelResults, context);
+        List<RetrievedChunk> chunks = executePostProcessors(channelResults, context);
+        recordTracePayload(channelResults, chunks, budget);
+        return chunks;
     }
 
     /**
@@ -101,6 +109,7 @@ public class MultiChannelRetrievalEngine {
                                 log.info("执行检索通道：{}", channel.getName());
                                 return channel.search(context);
                             } catch (Exception e) {
+                                ChatEvaluationContext.error("RETRIEVAL_CHANNEL_FAILED:" + channel.getName(), e);
                                 log.error("检索通道 {} 执行失败", channel.getName(), e);
                                 return emptyResult(channel);
                             }
@@ -185,6 +194,7 @@ public class MultiChannelRetrievalEngine {
                         (afterSize - beforeSize > 0 ? "+" : "") + (afterSize - beforeSize)
                 );
             } catch (Exception e) {
+                ChatEvaluationContext.error("RETRIEVAL_POSTPROCESSOR_FAILED:" + processor.getName(), e);
                 log.error("后置处理器 {} 执行失败，跳过该处理器", processor.getName(), e);
                 // 继续执行下一个处理器，不中断整个链
             }
@@ -202,6 +212,36 @@ public class MultiChannelRetrievalEngine {
                 .channelName(channel.getName())
                 .chunks(List.of())
                 .build();
+    }
+
+    private void recordTracePayload(List<SearchChannelResult> channelResults,
+                                    List<RetrievedChunk> chunks,
+                                    RetrievalBudget budget) {
+        List<Map<String, Object>> channels = channelResults.stream().map(result -> {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("name", result.getChannelName());
+            item.put("type", result.getChannelType() == null ? null : result.getChannelType().name());
+            item.put("count", result.getChunks() == null ? 0 : result.getChunks().size());
+            item.put("latencyMs", result.getLatencyMs());
+            return item;
+        }).toList();
+        List<Map<String, Object>> selected = chunks.stream().map(chunk -> {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("chunkId", chunk.getId());
+            item.put("docId", chunk.getDocId());
+            item.put("chunkIndex", chunk.getChunkIndex());
+            item.put("score", chunk.getScore());
+            return item;
+        }).toList();
+        tracePayloadRecorder.record(Map.of(
+                "kind", "retrieval_summary",
+                "budget", Map.of(
+                        "recall", budget.recallBudget(),
+                        "rerankCandidates", budget.candidateLimit(),
+                        "contextTopK", budget.contextTopK()),
+                "channels", channels,
+                "selectedChunks", selected
+        ));
     }
 
     /**

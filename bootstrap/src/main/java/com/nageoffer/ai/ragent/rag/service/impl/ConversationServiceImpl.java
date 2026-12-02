@@ -32,12 +32,15 @@ import com.nageoffer.ai.ragent.framework.context.UserContext;
 import com.nageoffer.ai.ragent.framework.exception.ClientException;
 import com.nageoffer.ai.ragent.rag.service.ConversationService;
 import com.nageoffer.ai.ragent.rag.service.bo.ConversationCreateBO;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.stream.Collectors;
 
 /**
@@ -46,7 +49,6 @@ import java.util.stream.Collectors;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class ConversationServiceImpl implements ConversationService {
 
     private final ConversationMapper conversationMapper;
@@ -54,6 +56,21 @@ public class ConversationServiceImpl implements ConversationService {
     private final ConversationSummaryMapper summaryMapper;
     private final MemoryProperties memoryProperties;
     private final ConversationTitleGenerator titleGenerator;
+    private final Executor conversationTitleExecutor;
+
+    public ConversationServiceImpl(ConversationMapper conversationMapper,
+                                   ConversationMessageMapper messageMapper,
+                                   ConversationSummaryMapper summaryMapper,
+                                   MemoryProperties memoryProperties,
+                                   ConversationTitleGenerator titleGenerator,
+                                   @Qualifier("conversationTitleExecutor") Executor conversationTitleExecutor) {
+        this.conversationMapper = conversationMapper;
+        this.messageMapper = messageMapper;
+        this.summaryMapper = summaryMapper;
+        this.memoryProperties = memoryProperties;
+        this.titleGenerator = titleGenerator;
+        this.conversationTitleExecutor = conversationTitleExecutor;
+    }
 
     @Override
     public List<ConversationVO> listByUserId(String userId) {
@@ -97,7 +114,7 @@ public class ConversationServiceImpl implements ConversationService {
         );
 
         if (existing == null) {
-            String title = titleGenerator.generate(question);
+            String title = buildProvisionalTitle(question);
             ConversationDO record = ConversationDO.builder()
                     .conversationId(conversationId)
                     .userId(userId)
@@ -110,6 +127,27 @@ public class ConversationServiceImpl implements ConversationService {
 
         existing.setLastTime(request.getLastTime());
         conversationMapper.updateById(existing);
+    }
+
+    @Override
+    public void generateTitleAsync(String conversationId, String userId, String question) {
+        if (StrUtil.isBlank(conversationId) || StrUtil.isBlank(userId) || StrUtil.isBlank(question)) {
+            return;
+        }
+        String provisionalTitle = buildProvisionalTitle(question);
+        try {
+            CompletableFuture.runAsync(
+                            () -> replaceProvisionalTitle(conversationId, userId, question, provisionalTitle),
+                            conversationTitleExecutor
+                    )
+                    .exceptionally(ex -> {
+                        log.warn("异步生成会话标题失败，保留临时标题 - conversationId: {}", conversationId, ex);
+                        return null;
+                    });
+        } catch (RejectedExecutionException ex) {
+            // 标题是可降级能力，积压时直接保留临时标题，绝不能拖慢聊天主链路。
+            log.warn("会话标题异步队列已满，保留临时标题 - conversationId: {}", conversationId);
+        }
     }
 
     @Override
@@ -173,6 +211,43 @@ public class ConversationServiceImpl implements ConversationService {
                         .eq(ConversationSummaryDO::getUserId, userId)
                         .eq(ConversationSummaryDO::getDeleted, 0)
         );
+    }
+
+    private void replaceProvisionalTitle(String conversationId, String userId, String question,
+                                         String provisionalTitle) {
+        String generatedTitle = titleGenerator.generate(question);
+        if (StrUtil.isBlank(generatedTitle) || "新对话".equals(generatedTitle.trim())) {
+            return;
+        }
+
+        ConversationDO current = conversationMapper.selectOne(
+                Wrappers.lambdaQuery(ConversationDO.class)
+                        .eq(ConversationDO::getConversationId, conversationId)
+                        .eq(ConversationDO::getUserId, userId)
+                        .eq(ConversationDO::getDeleted, 0)
+        );
+        // 用户在模型返回期间完成重命名时，不能覆盖用户输入。
+        if (current == null || !StrUtil.equals(current.getTitle(), provisionalTitle)) {
+            return;
+        }
+        current.setTitle(normalizeTitle(generatedTitle));
+        conversationMapper.updateById(current);
+    }
+
+    private String buildProvisionalTitle(String question) {
+        if (StrUtil.isBlank(question)) {
+            return "新对话";
+        }
+        return normalizeTitle(question);
+    }
+
+    private String normalizeTitle(String title) {
+        int maxLen = memoryProperties.getTitleMaxLength();
+        if (maxLen <= 0) {
+            maxLen = 30;
+        }
+        String trimmed = StrUtil.trim(title);
+        return trimmed.length() <= maxLen ? trimmed : trimmed.substring(0, maxLen);
     }
 
 }

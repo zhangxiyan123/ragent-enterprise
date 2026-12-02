@@ -20,6 +20,7 @@ package com.nageoffer.ai.ragent.rag.service.handler;
 import com.nageoffer.ai.ragent.infra.config.AIModelProperties;
 import com.nageoffer.ai.ragent.rag.core.memory.ConversationMemoryService;
 import com.nageoffer.ai.ragent.rag.service.ConversationGroupService;
+import com.nageoffer.ai.ragent.rag.service.ConversationService;
 import lombok.Builder;
 import lombok.Getter;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -48,6 +49,11 @@ public class StreamChatHandlerParams {
     private final String taskId;
 
     /**
+     * 本次首条用户问题，用于回答结束后异步生成会话标题。
+     */
+    private final String question;
+
+    /**
      * 模型配置
      */
     private final AIModelProperties modelProperties;
@@ -61,6 +67,11 @@ public class StreamChatHandlerParams {
      * 会话组服务
      */
     private final ConversationGroupService conversationGroupService;
+
+    /**
+     * 会话写服务
+     */
+    private final ConversationService conversationService;
 
     /**
      * 任务管理器

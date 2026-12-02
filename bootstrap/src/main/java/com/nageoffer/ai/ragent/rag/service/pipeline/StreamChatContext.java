@@ -19,6 +19,7 @@ package com.nageoffer.ai.ragent.rag.service.pipeline;
 
 import com.nageoffer.ai.ragent.framework.convention.ChatMessage;
 import com.nageoffer.ai.ragent.infra.chat.StreamCallback;
+import com.nageoffer.ai.ragent.rag.eval.ChatEvaluationCapture;
 import com.nageoffer.ai.ragent.rag.core.rewrite.RewriteResult;
 import com.nageoffer.ai.ragent.rag.dto.SubQuestionIntent;
 import lombok.Builder;
@@ -42,8 +43,12 @@ public class StreamChatContext {
     private final boolean deepThinking;
     private final String userId;
     private final StreamCallback callback;
+    private final ChatEvaluationCapture evaluationCapture;
 
     // ==================== 管道中填充的中间状态 ====================
+
+    @Setter
+    private String effectiveQuestion;
 
     @Setter
     private List<ChatMessage> history;

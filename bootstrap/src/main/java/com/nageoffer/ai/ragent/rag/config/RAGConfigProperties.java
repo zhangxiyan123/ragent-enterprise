@@ -50,6 +50,15 @@ public class RAGConfigProperties {
     private Boolean queryRewriteEnabled;
 
     /**
+     * 首轮简单问题的查询改写快速路径开关。
+     * <p>
+     * 仅跳过无会话历史、无指代、无并列子问题的 LLM 改写；仍会执行术语归一化。
+     * 默认关闭，便于灰度验证召回质量后再按环境启用。
+     */
+    @Value("${rag.query-rewrite.fast-path.enabled:false}")
+    private Boolean queryRewriteFastPathEnabled;
+
+    /**
      * Rerank 重排序功能开关
      * <p>
      * 控制是否启用 Rerank 后置处理器对召回结果进行重排序

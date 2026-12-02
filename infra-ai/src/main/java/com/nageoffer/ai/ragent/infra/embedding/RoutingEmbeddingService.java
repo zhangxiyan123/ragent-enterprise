@@ -17,6 +17,7 @@
 
 package com.nageoffer.ai.ragent.infra.embedding;
 
+import com.nageoffer.ai.ragent.framework.trace.RagTraceNode;
 import com.nageoffer.ai.ragent.infra.enums.ModelCapability;
 import com.nageoffer.ai.ragent.framework.exception.RemoteException;
 import com.nageoffer.ai.ragent.infra.model.ModelRoutingExecutor;
@@ -56,6 +57,7 @@ public class RoutingEmbeddingService implements EmbeddingService {
     }
 
     @Override
+    @RagTraceNode(name = "embedding-route", type = "EMBEDDING")
     public List<Float> embed(String text) {
         return executor.executeWithFallback(
                 ModelCapability.EMBEDDING,

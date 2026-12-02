@@ -19,6 +19,7 @@ package com.nageoffer.ai.ragent.rag.core.vector;
 
 import com.nageoffer.ai.ragent.rag.core.retrieval.RetrieveRequest;
 import com.nageoffer.ai.ragent.framework.convention.RetrievedChunk;
+import com.nageoffer.ai.ragent.framework.trace.RagTraceNode;
 import com.nageoffer.ai.ragent.infra.embedding.EmbeddingService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -38,6 +39,7 @@ public class PgVectorRetrieverService implements VectorRetrieverService {
     private final EmbeddingService embeddingService;
 
     @Override
+    @RagTraceNode(name = "pgvector-retrieve", type = "VECTOR_RETRIEVE")
     public List<RetrievedChunk> retrieve(RetrieveRequest request) {
         List<Float> embedding = embeddingService.embed(request.getQuery());
         float[] vector = normalize(toArray(embedding));
@@ -56,6 +58,7 @@ public class PgVectorRetrieverService implements VectorRetrieverService {
     }
 
     @Override
+    @RagTraceNode(name = "pgvector-global-retrieve", type = "VECTOR_RETRIEVE")
     public List<RetrievedChunk> retrieveGlobal(String query, List<String> collectionNames, int candidateBudget) {
         if (collectionNames == null || collectionNames.isEmpty()) {
             return List.of();

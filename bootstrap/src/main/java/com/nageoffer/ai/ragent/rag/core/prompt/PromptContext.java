@@ -34,9 +34,14 @@ import java.util.Map;
 public class PromptContext {
 
     /**
-     * 用户原始问题
+     * 检索使用的问题，可能是改写后的问题；保留现有调用约定
      */
     private String question;
+
+    /**
+     * 用户本轮原始问题，回答目标不应被检索改写或拆分问题替代
+     */
+    private String originalQuestion;
 
     /**
      * MCP 工具调用返回的上下文文本（已格式化）

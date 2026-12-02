@@ -28,11 +28,13 @@ import com.nageoffer.ai.ragent.rag.config.RagTraceProperties;
 import com.nageoffer.ai.ragent.rag.dao.entity.RagTraceNodeDO;
 import com.nageoffer.ai.ragent.rag.dao.entity.RagTraceRunDO;
 import com.nageoffer.ai.ragent.rag.service.RagTraceRecordService;
+import com.nageoffer.ai.ragent.rag.service.handler.StreamTaskManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.Date;
+import java.util.concurrent.CancellationException;
 import java.util.function.Consumer;
 
 /**
@@ -48,11 +50,13 @@ public class StreamChatTraceRunner {
     private static final String STATUS_RUNNING = "RUNNING";
     private static final String STATUS_SUCCESS = "SUCCESS";
     private static final String STATUS_ERROR = "ERROR";
+    private static final String STATUS_CANCELLED = "CANCELLED";
     private static final String USER_TTFT_NODE_NAME = "user-first-packet";
     private static final String USER_TTFT_NODE_TYPE = "USER_TTFT";
 
     private final RagTraceProperties traceProperties;
     private final RagTraceRecordService traceRecordService;
+    private final StreamTaskManager taskManager;
 
     /**
      * @param businessLogic 接收 trace 增强后的 callback：onComplete / onError 会触发 finishRun
@@ -97,6 +101,8 @@ public class StreamChatTraceRunner {
                 finishRun(traceId, success, error, startMillis);
             }
         };
+        taskManager.bindCancellationObserver(taskId,
+                () -> traceAwareCallback.onError(new CancellationException("stream task cancelled")));
 
         RagTraceContext.setTraceId(traceId);
         RagTraceContext.setTaskId(taskId);
@@ -143,10 +149,11 @@ public class StreamChatTraceRunner {
 
     private void finishRun(String traceId, boolean success, Throwable error, long startMillis) {
         try {
+            boolean cancelled = error instanceof CancellationException;
             traceRecordService.finishRun(
                     traceId,
-                    success ? STATUS_SUCCESS : STATUS_ERROR,
-                    success ? null : truncateError(error),
+                    success ? STATUS_SUCCESS : (cancelled ? STATUS_CANCELLED : STATUS_ERROR),
+                    success || cancelled ? null : truncateError(error),
                     new Date(),
                     System.currentTimeMillis() - startMillis
             );

@@ -26,6 +26,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.rocketmq.spring.annotation.RocketMQMessageListener;
 import org.apache.rocketmq.spring.core.RocketMQListener;
+import org.redisson.api.RLock;
+import org.redisson.api.RedissonClient;
 import org.springframework.stereotype.Component;
 
 /**
@@ -41,7 +43,10 @@ import org.springframework.stereotype.Component;
 )
 public class KnowledgeDocumentChunkConsumer implements RocketMQListener<MessageWrapper<KnowledgeDocumentChunkEvent>> {
 
+    private static final String PROCESSING_LOCK_PREFIX = "rag:document:chunk:processing:";
+
     private final KnowledgeDocumentService documentService;
+    private final RedissonClient redissonClient;
 
     @Override
     public void onMessage(MessageWrapper<KnowledgeDocumentChunkEvent> message) {
@@ -49,11 +54,21 @@ public class KnowledgeDocumentChunkConsumer implements RocketMQListener<MessageW
 
         log.info("[消费者] 开始消费文档分块任务，docId={}, keys={}", event.getDocId(), message.getKeys());
 
+        RLock lock = redissonClient.getLock(PROCESSING_LOCK_PREFIX + event.getDocId());
+        if (!lock.tryLock()) {
+            log.warn("[消费者] 文档分块任务已在执行，忽略重复投递，docId={}, keys={}",
+                    event.getDocId(), message.getKeys());
+            return;
+        }
+
         UserContext.set(LoginUser.builder().username(event.getOperator()).build());
         try {
             documentService.executeChunk(event.getDocId());
         } finally {
             UserContext.clear();
+            if (lock.isHeldByCurrentThread()) {
+                lock.unlock();
+            }
         }
     }
 }

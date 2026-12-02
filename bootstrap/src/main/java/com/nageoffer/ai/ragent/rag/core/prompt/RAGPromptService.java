@@ -21,9 +21,11 @@ import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import com.nageoffer.ai.ragent.framework.convention.ChatMessage;
 import com.nageoffer.ai.ragent.framework.convention.RetrievedChunk;
+import com.nageoffer.ai.ragent.rag.config.ReliabilityProperties;
 import com.nageoffer.ai.ragent.rag.core.intent.IntentNode;
 import com.nageoffer.ai.ragent.rag.core.intent.NodeScore;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -50,6 +52,9 @@ public class RAGPromptService {
 
     private final PromptTemplateLoader templateLoader;
 
+    @Autowired
+    private ReliabilityProperties reliabilityProperties = new ReliabilityProperties();
+
     /**
      * 生成系统提示词，并对模板格式做清理
      */
@@ -58,7 +63,11 @@ public class RAGPromptService {
         String template = StrUtil.isNotBlank(plan.getBaseTemplate())
                 ? plan.getBaseTemplate()
                 : defaultTemplate(plan.getScene());
-        return StrUtil.isBlank(template) ? "" : PromptTemplateUtils.cleanupPrompt(template);
+        String prompt = StrUtil.isBlank(template) ? "" : PromptTemplateUtils.cleanupPrompt(template);
+        if (reliabilityProperties.isOriginalQuestion()) {
+            prompt = mergeEvidenceAndQuestion(prompt, RewriteSafety.ANSWER_TARGET_RULE);
+        }
+        return prompt;
     }
 
     /**
@@ -83,7 +92,9 @@ public class RAGPromptService {
 
         // 3. 证据 + 问题（合并为一条 user message）
         String evidenceBody = buildEvidenceBody(context);
-        String userQuestion = buildUserQuestion(question, subQuestions);
+        String userQuestion = reliabilityProperties.isOriginalQuestion()
+                ? buildOriginalQuestion(context, question, subQuestions)
+                : buildUserQuestion(question, subQuestions);
         String userContent = mergeEvidenceAndQuestion(evidenceBody, userQuestion);
         if (StrUtil.isNotBlank(userContent)) {
             messages.add(ChatMessage.user(userContent));
@@ -201,6 +212,13 @@ public class RAGPromptService {
             return "";
         }
         return renderSection("single-question", Map.of("question", question));
+    }
+
+    private String buildOriginalQuestion(PromptContext context, String question, List<String> subQuestions) {
+        String original = StrUtil.isNotBlank(context.getOriginalQuestion()) ? context.getOriginalQuestion() : question;
+        String retrievalQuery = StrUtil.isNotBlank(context.getQuestion()) ? context.getQuestion() : question;
+        String auxiliary = RewriteSafety.renderRetrievalHints(original, retrievalQuery, subQuestions);
+        return mergeEvidenceAndQuestion(auxiliary, buildUserQuestion(original, List.of()));
     }
 
     private String mergeEvidenceAndQuestion(String evidenceBody, String question) {

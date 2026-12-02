@@ -155,6 +155,28 @@ public class ThreadPoolExecutorConfig {
     }
 
     /**
+     * 会话标题生成线程池。
+     * <p>
+     * 标题属于体验增强功能，不能占用用户首字链路；单线程串行执行并在积压时拒绝，
+     * 让会话继续保留临时标题，避免高峰期反压到聊天请求线程。
+     */
+    @Bean
+    public Executor conversationTitleExecutor() {
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(
+                1,
+                1,
+                60,
+                TimeUnit.SECONDS,
+                new LinkedBlockingQueue<>(100),
+                ThreadFactoryBuilder.create()
+                        .setNamePrefix("conversation_title_executor_")
+                        .build(),
+                new ThreadPoolExecutor.AbortPolicy()
+        );
+        return TtlExecutors.getTtlExecutor(executor);
+    }
+
+    /**
      * 模型流式输出线程池
      */
     @Bean

@@ -30,6 +30,26 @@ import java.util.List;
 public class EvalResponse {
 
     /**
+     * 用户原始问题。
+     */
+    private String originalQuestion;
+
+    /**
+     * 结合可选 conversationId 对应历史得到的重写问题。
+     */
+    private String rewrittenQuestion;
+
+    /**
+     * 检索消融时强制使用的 collection；常规路由评测为空。
+     */
+    private String evaluatedCollection;
+
+    /**
+     * Query Rewrite 实际读取到的历史消息数。
+     */
+    private int historyMessageCount;
+
+    /**
      * 召回的业务文档 ID 列表（已去重；从 t_knowledge_document.doc_name 剥文件后缀得到，对齐评测集 reference_doc_ids）
      */
     private List<String> retrievedDocIds;
@@ -75,6 +95,36 @@ public class EvalResponse {
      * 评测脚本据此与评估集 intent_l2 比对，计算 Top-1 准确率
      */
     private List<String> intentLeafIds;
+
+    /**
+     * 每个子问题 top-1 意图的类型，与 subIntents 同序。
+     */
+    private List<String> intentKinds;
+
+    /**
+     * 每个子问题 top-1 意图分数，与 subIntents 同序。
+     */
+    private List<Double> intentScores;
+
+    /**
+     * 是否触发线上同款澄清逻辑。触发后，respectGuidance=true 时不会继续检索。
+     */
+    private boolean clarificationRequired;
+
+    /**
+     * 澄清提示，未触发时为空。
+     */
+    private String clarificationPrompt;
+
+    /**
+     * Query Rewrite、意图识别与澄清判断总耗时（毫秒）。
+     */
+    private long rewriteAndRouteLatencyMs;
+
+    /**
+     * 检索阶段耗时（毫秒）；澄清短路时为 0。
+     */
+    private long retrievalLatencyMs;
 
     /**
      * 总耗时（毫秒）

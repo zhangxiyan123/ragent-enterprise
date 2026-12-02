@@ -91,7 +91,7 @@ public class TableChunker implements BlockChunker<TableBlock> {
                                    ChunkContext ctx,
                                    int chunkIndex,
                                    String sectionContext) {
-        String markdown = renderMarkdownTable(headers, rows);
+        String markdown = renderDisplayTable(headers, rows, block.captionText(), block.footnotes());
         String embeddingText = buildEmbeddingText(headers, rows, sectionContext);
         return VectorChunk.builder()
                 .chunkId(IdUtil.getSnowflakeNextIdStr())
@@ -189,6 +189,33 @@ public class TableChunker implements BlockChunker<TableBlock> {
         return sb.toString();
     }
 
+    /**
+     * Repeat the table caption in every physical chunk. The caption is part of
+     * the evidence identity (for example, Table 2.4 versus Table 3.4.2), so it
+     * must be visible to rerank and answer generation as well as embeddings.
+     */
+    private String renderDisplayTable(List<String> headers, List<List<String>> rows,
+                                      String caption, List<String> footnotes) {
+        String table = renderMarkdownTable(headers, rows);
+        StringBuilder result = new StringBuilder();
+        if (caption != null && !caption.isBlank()) {
+            result.append(caption.strip()).append("\n\n");
+        }
+        result.append(table);
+        if (footnotes != null && !footnotes.isEmpty()) {
+            result.append("\n\nFootnotes:\n");
+            for (String footnote : footnotes) {
+                if (footnote != null && !footnote.isBlank()) {
+                    result.append("- ").append(footnote.strip()).append('\n');
+                }
+            }
+            if (result.charAt(result.length() - 1) == '\n') {
+                result.deleteCharAt(result.length() - 1);
+            }
+        }
+        return result.toString();
+    }
+
     private void appendRow(StringBuilder sb, List<String> cells) {
         sb.append('|');
         for (String cell : cells) {
@@ -239,6 +266,12 @@ public class TableChunker implements BlockChunker<TableBlock> {
             }
             // 用 ", " 连接 headers,避免与多行表头内部分隔符 "|" 视觉冲突
             ctx.append("headers=").append(String.join(", ", block.headers()));
+        }
+        if (block.footnotes() != null && !block.footnotes().isEmpty()) {
+            if (!ctx.isEmpty()) {
+                ctx.append("; ");
+            }
+            ctx.append("footnotes=").append(String.join(" | ", block.footnotes()));
         }
         return ctx.isEmpty() ? null : ctx.toString();
     }

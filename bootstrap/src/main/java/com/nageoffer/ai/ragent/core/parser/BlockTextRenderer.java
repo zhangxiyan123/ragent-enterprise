@@ -65,6 +65,11 @@ public final class BlockTextRenderer {
                         sb.append(String.join(" | ", row)).append('\n');
                     }
                 }
+                if (t.footnotes() != null) {
+                    for (String footnote : t.footnotes()) {
+                        sb.append(footnote).append('\n');
+                    }
+                }
                 sb.append('\n');
             } else if (b instanceof ImageBlock i) {
                 // 描述在前、图片 markdown 在后（与 ImageChunker 一致）：图生文描述是唯一可检索文本，

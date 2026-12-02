@@ -17,6 +17,8 @@
 
 package com.nageoffer.ai.ragent.core.parser.mineru;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nageoffer.ai.ragent.core.parser.model.AssetRef;
 import com.nageoffer.ai.ragent.core.parser.model.Block;
 import com.nageoffer.ai.ragent.core.parser.model.CodeBlock;
@@ -97,9 +99,11 @@ public class MinerUResultUnpacker {
             .build();
 
     private final FileStorageService fileStorageService;
+    private final ObjectMapper objectMapper;
 
-    public MinerUResultUnpacker(FileStorageService fileStorageService) {
+    public MinerUResultUnpacker(FileStorageService fileStorageService, ObjectMapper objectMapper) {
         this.fileStorageService = fileStorageService;
+        this.objectMapper = objectMapper;
     }
 
     /**
@@ -126,7 +130,7 @@ public class MinerUResultUnpacker {
         // 解析 markdown 输出 Block 列表
         Provenance prov = Provenance.ofFile(sourceFile);
         Document doc = (Document) MARKDOWN_PARSER.parse(contents.markdown);
-        UnpackVisitor visitor = new UnpackVisitor(prov, imageUrlMap);
+        UnpackVisitor visitor = new UnpackVisitor(prov, imageUrlMap, contents.tableMetadata);
         doc.accept(visitor);
 
         return ParsedDocument.of(visitor.getBlocks(), Map.of(
@@ -139,11 +143,16 @@ public class MinerUResultUnpacker {
     /**
      * 单文件 zip 内容快照
      */
-    private record ZipContents(String markdown, Map<String, byte[]> images) {
+    private record ZipContents(String markdown, Map<String, byte[]> images,
+                               Map<String, TableMetadata> tableMetadata) {
+    }
+
+    private record TableMetadata(String caption, List<String> footnotes) {
     }
 
     private ZipContents readZip(byte[] zipBytes) {
         String markdown = null;
+        String contentList = null;
         Map<String, byte[]> images = new HashMap<>();
 
         try (ZipInputStream zin = new ZipInputStream(new ByteArrayInputStream(zipBytes))) {
@@ -157,6 +166,8 @@ public class MinerUResultUnpacker {
 
                 if (name.toLowerCase(Locale.ROOT).endsWith(".md") && markdown == null) {
                     markdown = new String(data, StandardCharsets.UTF_8);
+                } else if (name.toLowerCase(Locale.ROOT).endsWith("_content_list.json") && contentList == null) {
+                    contentList = new String(data, StandardCharsets.UTF_8);
                 } else if (isImage(name)) {
                     images.put(name, data);
                 }
@@ -164,7 +175,51 @@ public class MinerUResultUnpacker {
         } catch (IOException e) {
             throw new ServiceException("MinerU zip 解压失败: " + e.getMessage());
         }
-        return new ZipContents(markdown, images);
+        return new ZipContents(markdown, images, parseTableMetadata(contentList));
+    }
+
+    private Map<String, TableMetadata> parseTableMetadata(String json) {
+        if (json == null || json.isBlank()) {
+            return Map.of();
+        }
+        Map<String, TableMetadata> result = new HashMap<>();
+        try {
+            JsonNode root = objectMapper.readTree(json);
+            if (!root.isArray()) {
+                return Map.of();
+            }
+            for (JsonNode item : root) {
+                if (!"table".equals(item.path("type").asText())) {
+                    continue;
+                }
+                String html = item.path("table_body").asText("");
+                String key = HtmlTableParser.canonical(html);
+                if (key.isBlank()) {
+                    continue;
+                }
+                List<String> captions = jsonStrings(item.path("table_caption"));
+                List<String> footnotes = jsonStrings(item.path("table_footnote"));
+                result.put(key, new TableMetadata(captions.isEmpty() ? null : captions.get(0), footnotes));
+            }
+            return result;
+        } catch (Exception e) {
+            log.warn("MinerU content_list 表格元数据解析失败，回退 Markdown: {}", e.getMessage());
+            return Map.of();
+        }
+    }
+
+    private static List<String> jsonStrings(JsonNode array) {
+        if (array == null || !array.isArray()) {
+            return List.of();
+        }
+        List<String> values = new ArrayList<>();
+        for (JsonNode value : array) {
+            String text = value.asText("").strip();
+            if (!text.isBlank()) {
+                values.add(text);
+            }
+        }
+        return values;
     }
 
     private static byte[] readAll(ZipInputStream zin) throws IOException {
@@ -238,11 +293,14 @@ public class MinerUResultUnpacker {
 
         private final Provenance provenance;
         private final Map<String, String> imageUrlMap;
+        private final Map<String, TableMetadata> tableMetadata;
         private final List<Block> blocks = new ArrayList<>();
 
-        UnpackVisitor(Provenance provenance, Map<String, String> imageUrlMap) {
+        UnpackVisitor(Provenance provenance, Map<String, String> imageUrlMap,
+                      Map<String, TableMetadata> tableMetadata) {
             this.provenance = provenance;
             this.imageUrlMap = imageUrlMap;
+            this.tableMetadata = tableMetadata == null ? Map.of() : tableMetadata;
         }
 
         List<Block> getBlocks() {
@@ -329,9 +387,9 @@ public class MinerUResultUnpacker {
         }
 
         /**
-         * 处理 HTML 块:MinerU 的表格等以原始 HTML(如 {@code <table>})嵌在 markdown 里，
-         * commonmark 解析为 HtmlBlock,这里原样保留 HTML 文本写入，避免内容被丢弃
-         * (底层已兼容 HTML，无需转 Markdown 语法)
+         * MinerU may emit detected tables as raw HTML inside Markdown. Convert
+         * those grids to TableBlock so row-aware chunking remains active; keep
+         * non-table HTML as text to avoid silent data loss.
          */
         @Override
         public void visit(HtmlBlock htmlBlock) {
@@ -339,12 +397,49 @@ public class MinerUResultUnpacker {
             if (html.isEmpty()) {
                 return;
             }
+            HtmlTableParser.ParseResult parsed = HtmlTableParser.parse(html);
+            if (!parsed.tables().isEmpty()) {
+                String nearbyCaption = recentTableCaption();
+                for (HtmlTableParser.ParsedTable table : parsed.tables()) {
+                    TableMetadata metadata = tableMetadata.get(table.canonicalHtml());
+                    String caption = metadata != null && metadata.caption() != null
+                            ? metadata.caption()
+                            : (table.captionText() == null || table.captionText().isBlank()
+                                    ? nearbyCaption : table.captionText());
+                    List<String> footnotes = metadata == null ? List.of() : metadata.footnotes();
+                    List<List<String>> rows = HtmlTableParser.annotateAmbiguousNumericFootnotes(
+                            table.rows(), footnotes
+                    );
+                    blocks.add(new com.nageoffer.ai.ragent.core.parser.model.TableBlock(
+                            UUID.randomUUID().toString(), provenance, List.of(),
+                            table.headers(), rows, caption, footnotes
+                    ));
+                    nearbyCaption = null;
+                }
+                if (!parsed.remainingText().isBlank()) {
+                    blocks.add(new ParagraphBlock(
+                            UUID.randomUUID().toString(), provenance, List.of(), parsed.remainingText()
+                    ));
+                }
+                return;
+            }
+            // Non-table HTML remains lossless text instead of being discarded.
             blocks.add(new ParagraphBlock(
-                    UUID.randomUUID().toString(),
-                    provenance,
-                    List.of(),
-                    html
+                    UUID.randomUUID().toString(), provenance, List.of(), html
             ));
+        }
+
+        private String recentTableCaption() {
+            if (blocks.isEmpty()) {
+                return null;
+            }
+            Block previous = blocks.get(blocks.size() - 1);
+            if (!(previous instanceof ParagraphBlock paragraph) || paragraph.text() == null) {
+                return null;
+            }
+            String[] lines = paragraph.text().strip().split("\\R");
+            String candidate = lines.length == 0 ? "" : lines[lines.length - 1].strip();
+            return candidate.matches("(?i)^table\\s+[A-Z0-9.]+(?:\\s*[–—:-].*)?") ? candidate : null;
         }
 
         /**
@@ -455,7 +550,8 @@ public class MinerUResultUnpacker {
                     List.of(),
                     headers,
                     rows,
-                    null
+                    null,
+                    List.of()
             ));
         }
 

@@ -35,6 +35,11 @@ public interface RAGChatService {
      */
     void streamChat(String question, String conversationId, Boolean deepThinking, SseEmitter emitter);
 
+    /** Same chat pipeline, with ephemeral evidence emitted to an authenticated evaluation SSE request. */
+    default void streamEvaluationChat(String question, String conversationId, Boolean deepThinking, SseEmitter emitter) {
+        throw new UnsupportedOperationException("Chat evaluation capture is not implemented");
+    }
+
     /**
      * 停止指定任务 ID 的流式会话
      *

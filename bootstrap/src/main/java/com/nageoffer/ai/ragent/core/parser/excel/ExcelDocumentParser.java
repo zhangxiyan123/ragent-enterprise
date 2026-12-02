@@ -144,7 +144,8 @@ public class ExcelDocumentParser implements DocumentParser {
                 List.of(),
                 table.headers(),
                 table.rows(),
-                null
+                null,
+                List.of()
         );
         return List.of(block);
     }

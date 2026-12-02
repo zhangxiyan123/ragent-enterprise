@@ -362,6 +362,7 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
         if (fileBytes.length == 0) {
             throw new RuntimeException("文件内容为空：docId=" + documentDO.getId());
         }
+        String phase = "extract";
         try {
             // 按 MIME 路由(与 PIPELINE/ParserNode 同一套规则)：PDF/Word/PPT 命中 MinerU，不再硬编码 Tika
             String docName = documentDO.getDocName();
@@ -393,18 +394,21 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
             String text = BlockTextRenderer.render(parsed.blocks());
             long extractDuration = System.currentTimeMillis() - extractStart;
 
+            phase = "chunk";
             long chunkStart = System.currentTimeMillis();
             List<VectorChunk> chunks = structuredChunkingService.chunk(
                     parsed.blocks(), text, chunkingMode, config, rowsPerChunk);
             long chunkDuration = System.currentTimeMillis() - chunkStart;
 
+            phase = "embed";
             long embedStart = System.currentTimeMillis();
             chunkEmbeddingService.embed(chunks, embeddingModel);
             long embedDuration = System.currentTimeMillis() - embedStart;
 
             return new ChunkProcessResult(chunks, extractDuration, chunkDuration, embedDuration);
         } catch (Exception e) {
-            throw new RuntimeException("文档内容提取或分块失败", e);
+            String detail = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            throw new RuntimeException("文档处理失败 [phase=" + phase + "]: " + detail, e);
         }
     }
 

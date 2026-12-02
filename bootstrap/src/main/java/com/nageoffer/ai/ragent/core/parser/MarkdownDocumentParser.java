@@ -263,7 +263,8 @@ public class MarkdownDocumentParser implements DocumentParser {
                     Collections.emptyList(),
                     headers,
                     rows,
-                    null
+                    null,
+                    List.of()
             ));
         }
 

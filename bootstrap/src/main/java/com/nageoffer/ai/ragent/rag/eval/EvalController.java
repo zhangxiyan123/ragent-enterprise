@@ -20,16 +20,24 @@ package com.nageoffer.ai.ragent.rag.eval;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import com.nageoffer.ai.ragent.framework.convention.RetrievedChunk;
+import com.nageoffer.ai.ragent.framework.convention.ChatMessage;
+import com.nageoffer.ai.ragent.framework.context.UserContext;
 import com.nageoffer.ai.ragent.knowledge.dao.entity.KnowledgeChunkDO;
 import com.nageoffer.ai.ragent.knowledge.dao.entity.KnowledgeDocumentDO;
 import com.nageoffer.ai.ragent.knowledge.dao.mapper.KnowledgeChunkMapper;
 import com.nageoffer.ai.ragent.knowledge.dao.mapper.KnowledgeDocumentMapper;
+import com.nageoffer.ai.ragent.rag.core.guidance.GuidanceDecision;
+import com.nageoffer.ai.ragent.rag.core.guidance.IntentGuidanceService;
+import com.nageoffer.ai.ragent.rag.core.intent.IntentNode;
+import com.nageoffer.ai.ragent.rag.core.intent.NodeScore;
 import com.nageoffer.ai.ragent.rag.core.intent.IntentResolver;
+import com.nageoffer.ai.ragent.rag.core.memory.ConversationMemoryService;
 import com.nageoffer.ai.ragent.rag.core.retrieval.RetrievalEngine;
 import com.nageoffer.ai.ragent.rag.core.rewrite.QueryRewriteService;
 import com.nageoffer.ai.ragent.rag.core.rewrite.RewriteResult;
 import com.nageoffer.ai.ragent.rag.dto.RetrievalContext;
 import com.nageoffer.ai.ragent.rag.dto.SubQuestionIntent;
+import com.nageoffer.ai.ragent.rag.enums.IntentKind;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import com.nageoffer.ai.ragent.framework.convention.Result;
@@ -39,6 +47,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Collections;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -55,22 +64,70 @@ public class EvalController {
 
     private final QueryRewriteService queryRewriteService;
     private final IntentResolver intentResolver;
+    private final IntentGuidanceService intentGuidanceService;
+    private final ConversationMemoryService conversationMemoryService;
     private final RetrievalEngine retrievalEngine;
     private final KnowledgeChunkMapper knowledgeChunkMapper;
     private final KnowledgeDocumentMapper knowledgeDocumentMapper;
 
     @GetMapping("/rag/eval")
-    public Result<EvalResponse> chat(@RequestParam String question) {
+    public Result<EvalResponse> chat(@RequestParam String question,
+                                     @RequestParam(required = false) String conversationId,
+                                     @RequestParam(required = false) String collection,
+                                     @RequestParam(defaultValue = "true") boolean rewrite,
+                                     @RequestParam(defaultValue = "true") boolean guidance,
+                                     @RequestParam(defaultValue = "true") boolean respectGuidance) {
         long start = System.currentTimeMillis();
 
-        RewriteResult rewriteResult = queryRewriteService.rewriteWithSplit(question, List.of());
+        List<ChatMessage> history = StrUtil.isBlank(conversationId)
+                ? List.of()
+                : conversationMemoryService.load(conversationId, UserContext.getUserId());
+        RewriteResult rewriteResult = rewrite
+                ? queryRewriteService.rewriteWithSplit(question, history)
+                : new RewriteResult(question, List.of(question));
         List<SubQuestionIntent> subIntents = intentResolver.resolve(rewriteResult);
-        RetrievalContext rc = retrievalEngine.retrieve(subIntents);
+        GuidanceDecision guidanceDecision = guidance
+                ? intentGuidanceService.detectAmbiguity(rewriteResult.rewrittenQuestion(), subIntents)
+                : GuidanceDecision.none();
+        long routeFinishedAt = System.currentTimeMillis();
 
-        return Results.success(buildResponse(rc, subIntents, System.currentTimeMillis() - start));
+        RetrievalContext rc;
+        long retrievalLatencyMs;
+        if (respectGuidance && guidanceDecision.isPrompt()) {
+            rc = RetrievalContext.builder().intentChunks(Map.of()).build();
+            retrievalLatencyMs = 0L;
+        } else {
+            List<SubQuestionIntent> retrievalIntents = StrUtil.isBlank(collection)
+                    ? subIntents
+                    : forceKbCollection(subIntents, collection);
+            long retrievalStartedAt = System.currentTimeMillis();
+            rc = retrievalEngine.retrieve(retrievalIntents);
+            retrievalLatencyMs = System.currentTimeMillis() - retrievalStartedAt;
+        }
+
+        return Results.success(buildResponse(
+                question,
+                rewriteResult,
+                collection,
+                history.size(),
+                guidanceDecision,
+                rc,
+                subIntents,
+                routeFinishedAt - start,
+                retrievalLatencyMs,
+                System.currentTimeMillis() - start));
     }
 
-    private EvalResponse buildResponse(RetrievalContext rc, List<SubQuestionIntent> subIntents, long latencyMs) {
+    private EvalResponse buildResponse(String originalQuestion,
+                                       RewriteResult rewriteResult,
+                                       String evaluatedCollection,
+                                       int historyMessageCount,
+                                       GuidanceDecision guidance,
+                                       RetrievalContext rc,
+                                       List<SubQuestionIntent> subIntents,
+                                       long rewriteAndRouteLatencyMs,
+                                       long retrievalLatencyMs,
+                                       long latencyMs) {
         List<RetrievedChunk> uniqueChunks = flattenChunks(rc);
         List<String> chunkIds = uniqueChunks.stream()
                 .map(RetrievedChunk::getId)
@@ -86,6 +143,10 @@ public class EvalController {
         List<String> docIds = dedupNonBlank(contextDocIds);
 
         return EvalResponse.builder()
+                .originalQuestion(originalQuestion)
+                .rewrittenQuestion(rewriteResult.rewrittenQuestion())
+                .evaluatedCollection(StrUtil.isBlank(evaluatedCollection) ? null : evaluatedCollection)
+                .historyMessageCount(historyMessageCount)
                 .retrievedDocIds(docIds)
                 .retrievedChunkIds(chunkIds)
                 .retrievedContexts(contexts)
@@ -95,8 +156,43 @@ public class EvalController {
                 .hasKb(rc != null && rc.hasKb())
                 .subIntents(extractSubIntents(subIntents))
                 .intentLeafIds(extractTopLeafIds(subIntents))
+                .intentKinds(extractTopKinds(subIntents))
+                .intentScores(extractTopScores(subIntents))
+                .clarificationRequired(guidance.isPrompt())
+                .clarificationPrompt(guidance.getPrompt())
+                .rewriteAndRouteLatencyMs(rewriteAndRouteLatencyMs)
+                .retrievalLatencyMs(retrievalLatencyMs)
                 .latencyMs(latencyMs)
                 .build();
+    }
+
+    /**
+     * 检索消融必须隔离 collection。这里不修改注册表中的共享 IntentNode，
+     * 而是为每个子问题构造一个仅用于本次请求的高置信 KB 节点。
+     * 原始 subIntents 仍用于返回路由预测，避免 collection override 污染意图指标。
+     */
+    private List<SubQuestionIntent> forceKbCollection(List<SubQuestionIntent> subIntents, String collection) {
+        List<String> questions = extractSubIntents(subIntents);
+        if (questions.isEmpty()) {
+            questions = List.of("");
+        }
+        final String normalizedCollection = collection.trim();
+        return questions.stream()
+                .map(question -> {
+                    IntentNode evalNode = IntentNode.builder()
+                            .id("__eval_collection__:" + normalizedCollection)
+                            .name("Evaluation collection override")
+                            .kind(IntentKind.KB)
+                            .collectionName(normalizedCollection)
+                            .build();
+                    return new SubQuestionIntent(
+                            question,
+                            new ArrayList<>(List.of(NodeScore.builder()
+                                    .node(evalNode)
+                                    .score(1.0D)
+                                    .build())));
+                })
+                .collect(Collectors.toList());
     }
 
     /**
@@ -210,6 +306,30 @@ public class EvalController {
                     }
                     return si.nodeScores().get(0).getNode().getId();
                 })
+                .collect(Collectors.toList());
+    }
+
+    private List<String> extractTopKinds(List<SubQuestionIntent> intents) {
+        if (CollUtil.isEmpty(intents)) {
+            return Collections.emptyList();
+        }
+        return intents.stream()
+                .map(si -> {
+                    if (CollUtil.isEmpty(si.nodeScores()) || si.nodeScores().get(0).getNode() == null) {
+                        return null;
+                    }
+                    IntentKind kind = si.nodeScores().get(0).getNode().getKind();
+                    return kind == null ? IntentKind.KB.name() : kind.name();
+                })
+                .collect(Collectors.toList());
+    }
+
+    private List<Double> extractTopScores(List<SubQuestionIntent> intents) {
+        if (CollUtil.isEmpty(intents)) {
+            return Collections.emptyList();
+        }
+        return intents.stream()
+                .map(si -> CollUtil.isEmpty(si.nodeScores()) ? null : si.nodeScores().get(0).getScore())
                 .collect(Collectors.toList());
     }
 }

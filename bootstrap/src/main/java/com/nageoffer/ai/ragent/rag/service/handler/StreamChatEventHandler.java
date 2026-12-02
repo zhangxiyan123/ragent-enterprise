@@ -31,6 +31,7 @@ import com.nageoffer.ai.ragent.infra.config.AIModelProperties;
 import com.nageoffer.ai.ragent.rag.core.memory.ConversationMemoryService;
 import lombok.extern.slf4j.Slf4j;
 import com.nageoffer.ai.ragent.rag.service.ConversationGroupService;
+import com.nageoffer.ai.ragent.rag.service.ConversationService;
 
 import java.util.Optional;
 
@@ -43,8 +44,10 @@ public class StreamChatEventHandler implements StreamCallback {
     private final int messageChunkSize;
     private final SseEmitterSender sender;
     private final String conversationId;
+    private final String question;
     private final ConversationMemoryService memoryService;
     private final ConversationGroupService conversationGroupService;
+    private final ConversationService conversationService;
     private final String taskId;
     private final String userId;
     private final StreamTaskManager taskManager;
@@ -62,9 +65,11 @@ public class StreamChatEventHandler implements StreamCallback {
     public StreamChatEventHandler(StreamChatHandlerParams params) {
         this.sender = new SseEmitterSender(params.getEmitter());
         this.conversationId = params.getConversationId();
+        this.question = params.getQuestion();
         this.taskId = params.getTaskId();
         this.memoryService = params.getMemoryService();
         this.conversationGroupService = params.getConversationGroupService();
+        this.conversationService = params.getConversationService();
         this.taskManager = params.getTaskManager();
         this.userId = UserContext.getUserId();
 
@@ -172,6 +177,7 @@ public class StreamChatEventHandler implements StreamCallback {
         sender.sendEvent(SSEEventType.DONE.value(), "[DONE]");
         taskManager.unregister(taskId);
         sender.complete();
+        scheduleTitleGeneration();
     }
 
     @Override
@@ -217,5 +223,11 @@ public class StreamChatEventHandler implements StreamCallback {
             return conversation.getTitle();
         }
         return "新对话";
+    }
+
+    private void scheduleTitleGeneration() {
+        if (sendTitleOnComplete) {
+            conversationService.generateTitleAsync(conversationId, userId, question);
+        }
     }
 }

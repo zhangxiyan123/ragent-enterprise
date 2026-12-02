@@ -1,0 +1,5 @@
+: Local parser fixture; not a real Ragent answer or evaluation result.
+event: message
+data: {"type":"response",
+data: "delta":"中文测试"}
+

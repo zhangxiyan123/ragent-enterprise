@@ -170,7 +170,7 @@ public class TicketMcpExecutor {
 
             String result = switch (queryType) {
                 case "list" -> buildListResult(filtered, limit);
-                case "stats" -> buildStatsResult(filtered);
+                case "stats" -> buildStatsResult(filtered, region, status, priority, product);
                 default -> buildSummaryResult(filtered, region, status, priority, product);
             };
 
@@ -266,9 +266,20 @@ public class TicketMcpExecutor {
         return sb.toString().trim();
     }
 
-    private String buildStatsResult(List<TicketRecord> data) {
+    private String buildStatsResult(List<TicketRecord> data, String region, String status,
+                                    String priority, String product) {
         StringBuilder sb = new StringBuilder();
         sb.append("【工单统计分析】\n\n");
+
+        List<String> filters = new ArrayList<>();
+        if (region != null) filters.add("地区: " + region);
+        if (status != null) filters.add("状态: " + status);
+        if (priority != null) filters.add("优先级: " + priority);
+        if (product != null) filters.add("产品: " + product);
+        if (!filters.isEmpty()) {
+            sb.append("筛选条件: ").append(String.join("，", filters)).append("\n");
+        }
+        sb.append("匹配工单数: ").append(data.size()).append(" 个\n\n");
 
         if (data.isEmpty()) {
             sb.append("暂无工单数据");
@@ -286,11 +297,11 @@ public class TicketMcpExecutor {
         sb.append("\n【各产品解决率】\n");
         Map<String, List<TicketRecord>> byProduct = data.stream()
                 .collect(Collectors.groupingBy(t -> t.product));
-        byProduct.forEach((product, tickets) -> {
+        byProduct.forEach((productName, tickets) -> {
             long resolvedCount = tickets.stream()
                     .filter(t -> STATUS_RESOLVED.equals(t.status) || STATUS_CLOSED.equals(t.status)).count();
             sb.append(String.format("  %s: %.1f%% (%d/%d)\n",
-                    product, resolvedCount * 100.0 / tickets.size(), resolvedCount, tickets.size()));
+                    productName, resolvedCount * 100.0 / tickets.size(), resolvedCount, tickets.size()));
         });
 
         sb.append("\n【处理人工单量排名】\n");

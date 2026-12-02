@@ -31,6 +31,7 @@ import com.nageoffer.ai.ragent.rag.core.intent.NodeScoreFilters;
 import com.nageoffer.ai.ragent.rag.core.prompt.PromptTemplateLoader;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -46,15 +47,59 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class IntentGuidanceService {
 
+    /**
+     * A short, deterministic fallback for questions that explicitly refer to a
+     * company policy but provide no routable policy subject.  Without this,
+     * an empty intent result falls through to global retrieval, which can make
+     * a confident-looking but arbitrary selection across unrelated knowledge
+     * bases.
+     */
+    private static final String GENERIC_POLICY_APPLICATION_PROMPT =
+            "为了准确定位制度，请问您想申请的是哪一类事项：报销、加班/考勤、培训，还是 OA/IT 权限？";
+
     private final GuidanceProperties guidanceProperties;
     private final IntentNodeRegistry intentNodeRegistry;
     private final PromptTemplateLoader promptTemplateLoader;
     private final AmbiguityLLMChecker ambiguityLLMChecker;
+    private ToolGuidanceService toolGuidanceService;
+
+    @Autowired
+    public void setToolGuidanceService(ToolGuidanceService toolGuidanceService) {
+        this.toolGuidanceService = toolGuidanceService;
+    }
+
+    public ToolRequestResolution resolvePending(String originalQuestion, String userId, String conversationId) {
+        return toolGuidanceService == null ? ToolRequestResolution.unchanged(originalQuestion)
+                : toolGuidanceService.resolvePending(originalQuestion, userId, conversationId);
+    }
+
+    @RagTraceNode(name = "guidance-detect", type = "GUIDANCE")
+    public GuidanceDecision detectAmbiguity(String question, List<SubQuestionIntent> subIntents,
+                                          String userId, String conversationId) {
+        if (toolGuidanceService != null) {
+            GuidanceDecision decision = toolGuidanceService.detect(question, userId, conversationId);
+            if (decision.isPrompt()) {
+                return decision;
+            }
+        }
+        return detectAmbiguity(question, subIntents);
+    }
 
     @RagTraceNode(name = "guidance-detect", type = "GUIDANCE")
     public GuidanceDecision detectAmbiguity(String question, List<SubQuestionIntent> subIntents) {
+        if (toolGuidanceService != null) {
+            GuidanceDecision decision = toolGuidanceService.detect(question, null, null);
+            if (decision.isPrompt()) {
+                return decision;
+            }
+        }
         if (!Boolean.TRUE.equals(guidanceProperties.getEnabled())) {
             return GuidanceDecision.none();
+        }
+
+        if (needsPolicyApplicationClarification(question, subIntents)) {
+            log.info("制度申请问题未命中任何意图，发起类型澄清，question={}", question);
+            return GuidanceDecision.prompt(GENERIC_POLICY_APPLICATION_PROMPT);
         }
 
         AmbiguityGroup group = findAmbiguityGroup(question, subIntents);
@@ -64,6 +109,37 @@ public class IntentGuidanceService {
 
         String prompt = buildPrompt(group.topicName(), group.ranked());
         return GuidanceDecision.prompt(prompt);
+    }
+
+    private boolean needsPolicyApplicationClarification(String question, List<SubQuestionIntent> subIntents) {
+        if (StrUtil.isBlank(question) || CollUtil.isEmpty(subIntents) || subIntents.size() != 1
+                || CollUtil.isNotEmpty(subIntents.get(0).nodeScores())) {
+            return false;
+        }
+
+        String normalized = normalizeName(question);
+        boolean asksHowToApply = normalized.contains("申请")
+                || normalized.contains("怎么办")
+                || normalized.contains("怎么弄")
+                || normalized.contains("如何办");
+        if (!normalized.contains("制度") || !asksHowToApply) {
+            return false;
+        }
+
+        // A question containing a concrete subject should remain eligible for
+        // normal intent routing rather than being intercepted by this fallback.
+        return !containsAny(normalized,
+                "报销", "加班", "考勤", "培训", "请假", "休假", "薪资", "福利",
+                "oa", "权限", "附件", "安全", "it", "桥梁", "巡检", "养护");
+    }
+
+    private boolean containsAny(String text, String... terms) {
+        for (String term : terms) {
+            if (text.contains(term)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private AmbiguityGroup findAmbiguityGroup(String question, List<SubQuestionIntent> subIntents) {

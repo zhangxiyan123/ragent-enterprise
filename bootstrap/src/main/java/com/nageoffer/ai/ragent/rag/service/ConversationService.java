@@ -46,6 +46,18 @@ public interface ConversationService {
     void createOrUpdate(ConversationCreateBO request);
 
     /**
+     * 在首个回答结束后异步生成会话标题。
+     * <p>
+     * 创建会话时先保存由问题截断得到的临时标题，不能为了标题阻塞首字输出。
+     * 后台任务只会在标题仍是临时标题时更新，避免覆盖用户手工改名。
+     *
+     * @param conversationId 会话 ID
+     * @param userId         用户 ID
+     * @param question       首条用户问题
+     */
+    void generateTitleAsync(String conversationId, String userId, String question);
+
+    /**
      * 重命名会话
      *
      * @param conversationId 会话 ID

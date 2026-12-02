@@ -37,6 +37,7 @@ import org.springframework.stereotype.Service;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import static com.nageoffer.ai.ragent.rag.constant.RAGConstant.QUERY_REWRITE_AND_SPLIT_PROMPT_PATH;
@@ -48,6 +49,22 @@ import static com.nageoffer.ai.ragent.rag.constant.RAGConstant.QUERY_REWRITE_AND
 @Service
 @RequiredArgsConstructor
 public class MultiQuestionRewriteService implements QueryRewriteService {
+
+    /**
+     * 这类表达依赖上文，必须交给 LLM 结合会话还原，不能进入快速路径。
+     */
+    private static final Pattern CONTEXT_DEPENDENT_START = Pattern.compile(
+            "^(它|这个|这些|上述|上面|其中|其|该|前者|后者|刚才|之前|前面|上一个|继续|再|那|这).*"
+    );
+
+    /**
+     * 并列、比较或多段问题可能需要拆分，保守地保留原有 LLM 改写逻辑。
+     */
+    private static final Pattern MULTI_PART_MARKER = Pattern.compile(
+            "[、；;\\n]|和|与|及|以及|并且|同时|分别|对比|比较|区别|还是|或者"
+    );
+
+    private static final int FAST_PATH_MAX_QUESTION_LENGTH = 80;
 
     private final LLMService llmService;
     private final RAGConfigProperties ragConfigProperties;
@@ -75,6 +92,10 @@ public class MultiQuestionRewriteService implements QueryRewriteService {
         }
 
         String normalizedQuestion = queryTermMappingService.normalize(userQuestion);
+        if (isFastPathEligible(normalizedQuestion, history)) {
+            log.info("查询改写快速路径：跳过 LLM 改写，question={}", normalizedQuestion);
+            return new RewriteResult(normalizedQuestion, List.of(normalizedQuestion));
+        }
 
         return callLLMRewriteAndSplit(normalizedQuestion, userQuestion, history);
     }
@@ -91,6 +112,10 @@ public class MultiQuestionRewriteService implements QueryRewriteService {
         }
 
         String normalizedQuestion = queryTermMappingService.normalize(userQuestion);
+        if (isFastPathEligible(normalizedQuestion, List.of())) {
+            log.info("查询改写快速路径：跳过 LLM 改写，question={}", normalizedQuestion);
+            return new RewriteResult(normalizedQuestion, List.of(normalizedQuestion));
+        }
 
         return callLLMRewriteAndSplit(normalizedQuestion, userQuestion, List.of());
 
@@ -125,6 +150,21 @@ public class MultiQuestionRewriteService implements QueryRewriteService {
 
         // 统一兜底逻辑
         return new RewriteResult(normalizedQuestion, List.of(normalizedQuestion));
+    }
+
+    private boolean isFastPathEligible(String normalizedQuestion, List<ChatMessage> history) {
+        if (!Boolean.TRUE.equals(ragConfigProperties.getQueryRewriteFastPathEnabled())) {
+            return false;
+        }
+        if (CollUtil.isNotEmpty(history) || StrUtil.isBlank(normalizedQuestion)) {
+            return false;
+        }
+        String question = normalizedQuestion.trim();
+        if (question.length() > FAST_PATH_MAX_QUESTION_LENGTH) {
+            return false;
+        }
+        return !CONTEXT_DEPENDENT_START.matcher(question).matches()
+                && !MULTI_PART_MARKER.matcher(question).find();
     }
 
     private ChatRequest buildRewriteRequest(String systemPrompt,

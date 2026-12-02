@@ -1,0 +1,34 @@
+{
+  "schema_version": "ragent.runtime-declaration.v1",
+  "status": "template_fill_after_live_verification",
+  "backend": {
+    "git_commit": null,
+    "working_tree_fingerprint": null,
+    "application_profile": null
+  },
+  "models": {
+    "chat": null,
+    "rewrite_and_intent": null,
+    "embedding": null,
+    "rerank": null
+  },
+  "retrieval": {
+    "vector_enabled": null,
+    "bm25_enabled": null,
+    "rerank_enabled": null,
+    "default_top_k": null,
+    "candidate_budget": null
+  },
+  "knowledge_collections": [
+    "enterprise-eval-hr",
+    "enterprise-eval-it",
+    "enterprise-eval-finance",
+    "enterprise-eval-oa-security",
+    "enterprise-eval-ins-security",
+    "bridge-maintenance"
+  ],
+  "corpus_snapshot_fingerprint": null,
+  "live_tools_list_fingerprint": null,
+  "mcp_enabled": null,
+  "notes": "Collection names are expected by the suite, not proof of runtime availability. Fill and verify before a formal run. Do not include credentials."
+}

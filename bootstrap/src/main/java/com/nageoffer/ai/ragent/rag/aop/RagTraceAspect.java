@@ -94,7 +94,8 @@ public class RagTraceAspect {
                     STATUS_SUCCESS,
                     null,
                     new Date(),
-                    System.currentTimeMillis() - startMillis
+                    System.currentTimeMillis() - startMillis,
+                    RagTraceContext.takeCurrentNodeExtraData()
             );
             return result;
         } catch (Throwable ex) {
@@ -104,7 +105,8 @@ public class RagTraceAspect {
                     STATUS_ERROR,
                     truncateError(ex),
                     new Date(),
-                    System.currentTimeMillis() - startMillis
+                    System.currentTimeMillis() - startMillis,
+                    RagTraceContext.takeCurrentNodeExtraData()
             );
             throw ex;
         } finally {

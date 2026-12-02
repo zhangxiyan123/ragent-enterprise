@@ -61,12 +61,22 @@ public class ChatQueueLimiter {
     private final MemoryProperties memoryProperties;
 
     public void enqueue(String question, String conversationId, SseEmitter emitter, Runnable onAcquire) {
+        enqueue(question, conversationId, emitter, onAcquire, null);
+    }
+
+    public void enqueue(String question, String conversationId, SseEmitter emitter,
+                        Runnable onAcquire, Runnable beforeReject) {
+        enqueue(question, conversationId, emitter, onAcquire, beforeReject, null);
+    }
+
+    public void enqueue(String question, String conversationId, SseEmitter emitter,
+                        Runnable onAcquire, Runnable beforeReject, String rejectionTaskId) {
         if (!Boolean.TRUE.equals(rateLimitProperties.getGlobalEnabled())) {
             try {
                 chatEntryExecutor.execute(onAcquire);
             } catch (RejectedExecutionException ex) {
                 log.warn("直通分支线程池拒绝任务，转 reject 流程", ex);
-                handleReject(question, conversationId, emitter);
+                handleReject(question, conversationId, emitter, beforeReject, rejectionTaskId);
             }
             return;
         }
@@ -74,7 +84,7 @@ public class ChatQueueLimiter {
         chatRateLimiter.acquire(AcquireRequest.builder()
                 .maxWaitMillis(TimeUnit.SECONDS.toMillis(rateLimitProperties.getGlobalMaxWaitSeconds()))
                 .onAcquired(onAcquire)
-                .onTimeout(() -> handleReject(question, conversationId, emitter))
+                .onTimeout(() -> handleReject(question, conversationId, emitter, beforeReject, rejectionTaskId))
                 .onAcquiredExecutor(chatEntryExecutor)
                 .cancelBinder(cancel -> {
                     emitter.onCompletion(cancel);
@@ -87,9 +97,22 @@ public class ChatQueueLimiter {
     // ==================== Reject 业务 ====================
 
     private void handleReject(String question, String conversationId, SseEmitter emitter) {
+        handleReject(question, conversationId, emitter, null, null);
+    }
+
+    private void handleReject(String question, String conversationId, SseEmitter emitter,
+                              Runnable beforeReject, String rejectionTaskId) {
+        if (beforeReject != null) {
+            try {
+                beforeReject.run();
+            } catch (RuntimeException failure) {
+                emitter.completeWithError(failure);
+                return;
+            }
+        }
         RejectedContext context = null;
         try {
-            context = recordRejectedConversation(question, conversationId, resolveUserId());
+            context = recordRejectedConversation(question, conversationId, resolveUserId(), rejectionTaskId);
         } catch (Exception ex) {
             // 记录失败不能阻塞 emitter，否则前端永远收不到 DONE
             log.warn("记录 reject 会话失败，仍向前端发送 DONE", ex);
@@ -98,6 +121,11 @@ public class ChatQueueLimiter {
     }
 
     private RejectedContext recordRejectedConversation(String question, String conversationId, String userId) {
+        return recordRejectedConversation(question, conversationId, userId, null);
+    }
+
+    private RejectedContext recordRejectedConversation(String question, String conversationId, String userId,
+                                                      String rejectionTaskId) {
         if (StrUtil.isBlank(question) || StrUtil.isBlank(userId)) {
             return null;
         }
@@ -125,7 +153,7 @@ public class ChatQueueLimiter {
                 title = buildFallbackTitle(question);
             }
         }
-        String taskId = IdUtil.getSnowflakeNextIdStr();
+        String taskId = StrUtil.isBlank(rejectionTaskId) ? IdUtil.getSnowflakeNextIdStr() : rejectionTaskId;
         return new RejectedContext(actualConversationId, taskId, messageId, title);
     }
 

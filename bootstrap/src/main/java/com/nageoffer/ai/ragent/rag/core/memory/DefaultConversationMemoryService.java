@@ -20,6 +20,7 @@ package com.nageoffer.ai.ragent.rag.core.memory;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import com.nageoffer.ai.ragent.framework.convention.ChatMessage;
+import com.nageoffer.ai.ragent.rag.eval.ChatEvaluationContext;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
@@ -73,6 +74,7 @@ public class DefaultConversationMemoryService implements ConversationMemoryServi
                     })
                     .join();
         } catch (Exception e) {
+            ChatEvaluationContext.error("MEMORY_LOAD_FAILED", e);
             log.error("加载对话记忆失败 - conversationId: {}, userId: {}", conversationId, userId, e);
             return List.of();
         }
@@ -85,6 +87,7 @@ public class DefaultConversationMemoryService implements ConversationMemoryServi
         try {
             return summaryService.loadLatestSummary(conversationId, userId);
         } catch (Exception e) {
+            ChatEvaluationContext.error("MEMORY_SUMMARY_FAILED", e);
             log.warn("加载摘要失败，将跳过摘要 - conversationId: {}, userId: {}", conversationId, userId, e);
             return null;
         }
@@ -98,6 +101,7 @@ public class DefaultConversationMemoryService implements ConversationMemoryServi
             List<ChatMessage> history = memoryStore.loadHistory(conversationId, userId);
             return history != null ? history : List.of();
         } catch (Exception e) {
+            ChatEvaluationContext.error("MEMORY_HISTORY_FAILED", e);
             log.error("加载历史记录失败 - conversationId: {}, userId: {}", conversationId, userId, e);
             return List.of();
         }
@@ -116,14 +120,23 @@ public class DefaultConversationMemoryService implements ConversationMemoryServi
     private List<ChatMessage> attachSummary(ChatMessage summary, List<ChatMessage> messages) {
         // 确保返回值不为 null
         if (CollUtil.isEmpty(messages)) {
+            captureHistoryMetadata(0, 0);
             return List.of();
         }
         if (summary == null) {
+            captureHistoryMetadata(messages.size(), 0);
             return messages;
         }
         List<ChatMessage> result = new ArrayList<>();
         result.add(summaryService.decorateIfNeeded(summary));
         result.addAll(messages);
+        captureHistoryMetadata(result.size(), 1);
         return result;
+    }
+
+    private void captureHistoryMetadata(int messageCount, int summaryMessageCount) {
+        if (ChatEvaluationContext.current() != null) {
+            ChatEvaluationContext.current().historyMetadata(messageCount, summaryMessageCount);
+        }
     }
 }

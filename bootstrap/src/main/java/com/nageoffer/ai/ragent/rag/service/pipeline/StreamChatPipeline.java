@@ -24,11 +24,14 @@ import com.nageoffer.ai.ragent.framework.convention.ChatRequest;
 import com.nageoffer.ai.ragent.infra.chat.LLMService;
 import com.nageoffer.ai.ragent.infra.chat.StreamCallback;
 import com.nageoffer.ai.ragent.infra.chat.StreamCancellationHandle;
+import com.nageoffer.ai.ragent.rag.config.ReliabilityProperties;
 import com.nageoffer.ai.ragent.rag.core.guidance.GuidanceDecision;
 import com.nageoffer.ai.ragent.rag.core.guidance.IntentGuidanceService;
+import com.nageoffer.ai.ragent.rag.core.guidance.ToolRequestResolution;
 import com.nageoffer.ai.ragent.rag.core.intent.IntentResolver;
 import com.nageoffer.ai.ragent.rag.core.memory.ConversationMemoryService;
 import com.nageoffer.ai.ragent.rag.core.prompt.PromptContext;
+import com.nageoffer.ai.ragent.rag.core.prompt.GroundedAnswerService;
 import com.nageoffer.ai.ragent.rag.core.prompt.PromptTemplateLoader;
 import com.nageoffer.ai.ragent.rag.core.prompt.RAGPromptService;
 import com.nageoffer.ai.ragent.rag.core.retrieval.RetrievalEngine;
@@ -37,13 +40,18 @@ import com.nageoffer.ai.ragent.rag.core.rewrite.RewriteResult;
 import com.nageoffer.ai.ragent.rag.dto.IntentGroup;
 import com.nageoffer.ai.ragent.rag.dto.RetrievalContext;
 import com.nageoffer.ai.ragent.rag.dto.SubQuestionIntent;
+import com.nageoffer.ai.ragent.rag.eval.ChatEvaluationCapture;
 import com.nageoffer.ai.ragent.rag.service.handler.StreamTaskManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.CancellationException;
 
 import static com.nageoffer.ai.ragent.rag.constant.RAGConstant.CHAT_SYSTEM_PROMPT_PATH;
 
@@ -69,12 +77,44 @@ public class StreamChatPipeline {
     private final RAGPromptService promptBuilder;
     private final PromptTemplateLoader promptTemplateLoader;
     private final StreamTaskManager taskManager;
+    private ReliabilityProperties reliability = new ReliabilityProperties();
+    private GroundedAnswerService groundedAnswerService;
+
+    @Autowired
+    public void setReliabilityProperties(ReliabilityProperties reliability) {
+        this.reliability = reliability;
+    }
+
+    @Autowired
+    public void setGroundedAnswerService(GroundedAnswerService groundedAnswerService) {
+        this.groundedAnswerService = groundedAnswerService;
+    }
 
     /**
      * 执行流式对话管道
      */
     public void execute(StreamChatContext ctx) {
+        try {
+            executePipeline(ctx);
+        } catch (RuntimeException | Error failure) {
+            ChatEvaluationCapture capture = ctx.getEvaluationCapture();
+            if (capture != null) {
+                capture.error("PIPELINE_FAILED:" + failure.getClass().getSimpleName());
+                try {
+                    capture.emit("ERROR");
+                } catch (RuntimeException sendFailure) {
+                    failure.addSuppressed(sendFailure);
+                }
+            }
+            throw failure;
+        }
+    }
+
+    private void executePipeline(StreamChatContext ctx) {
         loadMemory(ctx);
+        if (resumeToolRequest(ctx)) {
+            return;
+        }
         rewriteQuery(ctx);
         resolveIntents(ctx);
 
@@ -95,6 +135,36 @@ public class StreamChatPipeline {
 
     // ==================== 流水线阶段 ====================
 
+    private String effectiveQuestion(StreamChatContext ctx) {
+        return StrUtil.isNotBlank(ctx.getEffectiveQuestion()) ? ctx.getEffectiveQuestion() : ctx.getQuestion();
+    }
+
+    private boolean resumeToolRequest(StreamChatContext ctx) {
+        if (!reliability.isToolGuidance()) {
+            return false;
+        }
+        ToolRequestResolution resolution = guidanceService.resolvePending(
+                ctx.getQuestion(), ctx.getUserId(), ctx.getConversationId());
+        if (resolution == null) {
+            return false;
+        }
+        ctx.setEffectiveQuestion(resolution.question());
+        if (!resolution.decision().isPrompt()) {
+            return false;
+        }
+        ctx.setRewriteResult(new RewriteResult(effectiveQuestion(ctx), List.of(effectiveQuestion(ctx))));
+        ctx.setSubIntents(List.of());
+        if (ctx.getEvaluationCapture() != null) {
+            ctx.getEvaluationCapture().rewrite(ctx.getRewriteResult());
+            ctx.getEvaluationCapture().routes(List.of());
+            ctx.getEvaluationCapture().guidance(resolution.decision());
+        }
+        emitEvaluation(ctx, "GUIDANCE");
+        ctx.getCallback().onContent(resolution.decision().getPrompt());
+        ctx.getCallback().onComplete();
+        return true;
+    }
+
     private void loadMemory(StreamChatContext ctx) {
         List<ChatMessage> history = memoryService.loadAndAppend(
                 ctx.getConversationId(),
@@ -102,27 +172,43 @@ public class StreamChatPipeline {
                 ChatMessage.user(ctx.getQuestion())
         );
         ctx.setHistory(history);
+        if (ctx.getEvaluationCapture() != null) {
+            ctx.getEvaluationCapture().history(history);
+        }
     }
 
     private void rewriteQuery(StreamChatContext ctx) {
-        RewriteResult rewriteResult = queryRewriteService.rewriteWithSplit(ctx.getQuestion(), ctx.getHistory());
+        RewriteResult rewriteResult = queryRewriteService.rewriteWithSplit(effectiveQuestion(ctx), ctx.getHistory());
         ctx.setRewriteResult(rewriteResult);
+        if (ctx.getEvaluationCapture() != null) {
+            ctx.getEvaluationCapture().rewrite(rewriteResult);
+        }
     }
 
     private void resolveIntents(StreamChatContext ctx) {
         List<SubQuestionIntent> subIntents = intentResolver.resolve(ctx.getRewriteResult());
         ctx.setSubIntents(subIntents);
+        if (ctx.getEvaluationCapture() != null) {
+            ctx.getEvaluationCapture().routes(subIntents);
+        }
     }
 
     private boolean handleGuidance(StreamChatContext ctx) {
-        GuidanceDecision decision = guidanceService.detectAmbiguity(
+        GuidanceDecision decision = reliability.isToolGuidance()
+                ? guidanceService.detectAmbiguity(effectiveQuestion(ctx), ctx.getSubIntents(),
+                        ctx.getUserId(), ctx.getConversationId())
+                : guidanceService.detectAmbiguity(
                 ctx.getRewriteResult().rewrittenQuestion(),
                 ctx.getSubIntents()
         );
+        if (ctx.getEvaluationCapture() != null) {
+            ctx.getEvaluationCapture().guidance(decision);
+        }
         if (!decision.isPrompt()) {
             return false;
         }
         StreamCallback callback = ctx.getCallback();
+        emitEvaluation(ctx, "GUIDANCE");
         callback.onContent(decision.getPrompt());
         callback.onComplete();
         return true;
@@ -145,14 +231,20 @@ public class StreamChatPipeline {
                 ctx.getRewriteResult().rewrittenQuestion(),
                 ctx.getHistory(),
                 customPrompt,
-                ctx.getCallback()
+                ctx
         );
-        taskManager.bindHandle(ctx.getTaskId(), handle);
+        if (handle != null) {
+            taskManager.bindHandle(ctx.getTaskId(), handle);
+        }
         return true;
     }
 
     private RetrievalContext retrieve(StreamChatContext ctx) {
-        return retrievalEngine.retrieve(ctx.getSubIntents());
+        RetrievalContext result = retrievalEngine.retrieve(ctx.getSubIntents());
+        if (ctx.getEvaluationCapture() != null) {
+            ctx.getEvaluationCapture().retrieval(result);
+        }
+        return result;
     }
 
     private boolean handleEmptyRetrieval(StreamChatContext ctx, RetrievalContext retrievalCtx) {
@@ -160,6 +252,7 @@ public class StreamChatPipeline {
             return false;
         }
         StreamCallback callback = ctx.getCallback();
+        emitEvaluation(ctx, "EMPTY");
         callback.onContent("未检索到与问题相关的文档内容。");
         callback.onComplete();
         return true;
@@ -175,15 +268,17 @@ public class StreamChatPipeline {
                 mergedGroup,
                 ctx.getHistory(),
                 ctx.isDeepThinking(),
-                ctx.getCallback()
+                ctx
         );
-        taskManager.bindHandle(ctx.getTaskId(), handle);
+        if (handle != null) {
+            taskManager.bindHandle(ctx.getTaskId(), handle);
+        }
     }
 
     // ==================== LLM 响应 ====================
 
     private StreamCancellationHandle streamSystemResponse(String question, List<ChatMessage> history,
-                                                          String customPrompt, StreamCallback callback) {
+                                                          String customPrompt, StreamChatContext ctx) {
         String systemPrompt = StrUtil.isNotBlank(customPrompt)
                 ? customPrompt
                 : promptTemplateLoader.load(CHAT_SYSTEM_PROMPT_PATH);
@@ -200,14 +295,19 @@ public class StreamChatPipeline {
                 .temperature(0.7D)
                 .thinking(false)
                 .build();
-        return llmService.streamChat(req, callback);
+        if (ctx.getEvaluationCapture() != null) {
+            ctx.getEvaluationCapture().prompt(req.getMessages());
+        }
+        emitEvaluation(ctx, "SYSTEM");
+        return llmService.streamChat(req, ctx.getCallback());
     }
 
     private StreamCancellationHandle streamLLMResponse(RewriteResult rewriteResult, RetrievalContext ctx,
                                                        IntentGroup intentGroup, List<ChatMessage> history,
-                                                       boolean deepThinking, StreamCallback callback) {
+                                                       boolean deepThinking, StreamChatContext streamCtx) {
         PromptContext promptContext = PromptContext.builder()
                 .question(rewriteResult.rewrittenQuestion())
+                .originalQuestion(effectiveQuestion(streamCtx))
                 .mcpContext(ctx.getMcpContext())
                 .kbContext(ctx.getKbContext())
                 .mcpIntents(intentGroup.mcpIntents())
@@ -221,6 +321,33 @@ public class StreamChatPipeline {
                 rewriteResult.rewrittenQuestion(),
                 rewriteResult.subQuestions()  // 传入子问题列表
         );
+        if (reliability.isGroundedAnswer() && !ctx.hasMcp() && StrUtil.isNotBlank(ctx.getKbContext())) {
+            if (groundedAnswerService == null) {
+                throw new IllegalStateException("Grounded-answer service is unavailable");
+            }
+            GroundedAnswerService.Result result = groundedAnswerService.generate(
+                    messages, effectiveQuestion(streamCtx), ctx.getKbContext(),
+                    () -> taskManager.isCancelled(streamCtx.getTaskId()));
+            if (taskManager.isCancelled(streamCtx.getTaskId())) {
+                throw new CancellationException("Task cancelled before guarded answer publication");
+            }
+            if (streamCtx.getEvaluationCapture() != null) {
+                streamCtx.getEvaluationCapture().prompt(result.draftMessages());
+                Map<String, Object> audit = new LinkedHashMap<>();
+                audit.put("originalQuestion", effectiveQuestion(streamCtx));
+                audit.put("verificationMessages", result.verificationMessages());
+                audit.put("draftResponse", result.draftResponse());
+                audit.put("verificationResponse", result.verificationResponse());
+                audit.put("decisions", result.decisions());
+                audit.put("serviceChatCalls", result.providerCalls());
+                streamCtx.getEvaluationCapture().answerGuard(audit);
+                streamCtx.getEvaluationCapture().ensureTransportOpen();
+            }
+            emitEvaluation(streamCtx, "RAG");
+            streamCtx.getCallback().onContent(result.answer());
+            streamCtx.getCallback().onComplete();
+            return null;
+        }
         ChatRequest chatRequest = ChatRequest.builder()
                 .messages(messages)
                 .thinking(deepThinking)
@@ -228,6 +355,16 @@ public class StreamChatPipeline {
                 .topP(ctx.hasMcp() ? 0.8D : 1D)
                 .build();
 
-        return llmService.streamChat(chatRequest, callback);
+        if (streamCtx.getEvaluationCapture() != null) {
+            streamCtx.getEvaluationCapture().prompt(chatRequest.getMessages());
+        }
+        emitEvaluation(streamCtx, "RAG");
+        return llmService.streamChat(chatRequest, streamCtx.getCallback());
+    }
+
+    private void emitEvaluation(StreamChatContext ctx, String mode) {
+        if (ctx.getEvaluationCapture() != null) {
+            ctx.getEvaluationCapture().emit(mode);
+        }
     }
 }

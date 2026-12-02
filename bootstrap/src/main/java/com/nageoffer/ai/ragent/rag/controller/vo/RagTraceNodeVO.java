@@ -54,4 +54,7 @@ public class RagTraceNodeVO {
     private Date startTime;
 
     private Date endTime;
+
+    /** Sanitized and size-bounded diagnostic payload. */
+    private String extraData;
 }

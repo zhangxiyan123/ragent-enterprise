@@ -61,6 +61,12 @@
             <artifactId>commonmark-ext-gfm-tables</artifactId>
         </dependency>
 
+        <!-- MinerU may embed detected PDF tables as raw HTML inside Markdown. -->
+        <dependency>
+            <groupId>org.jsoup</groupId>
+            <artifactId>jsoup</artifactId>
+        </dependency>
+
         <dependency>
             <groupId>org.apache.xmlgraphics</groupId>
             <artifactId>batik-transcoder</artifactId>

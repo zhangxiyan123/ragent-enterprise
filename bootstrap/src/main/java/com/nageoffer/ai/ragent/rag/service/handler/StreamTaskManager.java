@@ -95,6 +95,17 @@ public class StreamTaskManager {
         }
     }
 
+    /**
+     * Bind an observer for non-provider lifecycle work that must finish when a
+     * task is cancelled (for example the enclosing trace run). Binding is
+     * race-safe: if cancellation happened first, the observer runs immediately.
+     */
+    public void bindCancellationObserver(String taskId, Runnable observer) {
+        StreamTaskInfo taskInfo = getOrCreate(taskId);
+        taskInfo.cancellationObserver = observer;
+        notifyCancellationObserver(taskInfo);
+    }
+
     public boolean isCancelled(String taskId) {
         StreamTaskInfo info = tasks.getIfPresent(taskId);
         return info != null && info.cancelled.get();
@@ -128,7 +139,7 @@ public class StreamTaskManager {
         return false;
     }
 
-    private void cancelLocal(String taskId) {
+    void cancelLocal(String taskId) {
         StreamTaskInfo taskInfo = tasks.getIfPresent(taskId);
         if (taskInfo == null) {
             return;
@@ -142,6 +153,7 @@ public class StreamTaskManager {
         if (taskInfo.handle != null) {
             taskInfo.handle.cancel();
         }
+        notifyCancellationObserver(taskInfo);
 
         // 在取消时执行回调，保存已累积的内容
         if (taskInfo.sender != null) {
@@ -169,6 +181,19 @@ public class StreamTaskManager {
         sender.sendEvent(SSEEventType.DONE.value(), "[DONE]");
     }
 
+    private void notifyCancellationObserver(StreamTaskInfo taskInfo) {
+        Runnable observer = taskInfo.cancellationObserver;
+        if (!taskInfo.cancelled.get() || observer == null
+                || !taskInfo.cancellationObserverNotified.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            observer.run();
+        } catch (RuntimeException e) {
+            log.warn("取消任务的生命周期观察器执行失败", e);
+        }
+    }
+
     @SneakyThrows
     private StreamTaskInfo getOrCreate(String taskId) {
         return tasks.get(taskId, StreamTaskInfo::new);
@@ -179,5 +204,7 @@ public class StreamTaskManager {
         private volatile StreamCancellationHandle handle;
         private volatile SseEmitterSender sender;
         private volatile Supplier<CompletionPayload> onCancelSupplier;
+        private volatile Runnable cancellationObserver;
+        private final AtomicBoolean cancellationObserverNotified = new AtomicBoolean(false);
     }
 }

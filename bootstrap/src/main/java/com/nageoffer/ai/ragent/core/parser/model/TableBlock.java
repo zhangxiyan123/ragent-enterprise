@@ -28,6 +28,7 @@ import java.util.List;
  * @param headers     列名列表（已展平）
  * @param rows        数据行（合并单元格已展开）
  * @param captionText 表格标题（若有）
+ * @param footnotes   与该表关联的脚注（若有，保留脚注标识）
  */
 public record TableBlock(
         String id,
@@ -35,6 +36,7 @@ public record TableBlock(
         List<String> outlinePath,
         List<String> headers,
         List<List<String>> rows,
-        String captionText
+        String captionText,
+        List<String> footnotes
 ) implements Block {
 }

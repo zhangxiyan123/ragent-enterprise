@@ -18,13 +18,16 @@
 package com.nageoffer.ai.ragent.rag.core.prompt;
 
 import com.nageoffer.ai.ragent.framework.convention.RetrievedChunk;
+import com.nageoffer.ai.ragent.rag.config.ReliabilityProperties;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.DefaultResourceLoader;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -39,6 +42,14 @@ class DefaultContextFormatterTest {
 
     private DefaultContextFormatter formatter() {
         return new DefaultContextFormatter(new PromptTemplateLoader(new DefaultResourceLoader()));
+    }
+
+    private DefaultContextFormatter identityFormatter() {
+        DefaultContextFormatter formatter = formatter();
+        ReliabilityProperties properties = new ReliabilityProperties();
+        properties.setEvidenceIdentity(true);
+        ReflectionTestUtils.setField(formatter, "reliabilityProperties", properties);
+        return formatter;
     }
 
     private RetrievedChunk chunk(String id, String text, String docId, String docName, Integer index, float score) {
@@ -70,7 +81,7 @@ class DefaultContextFormatterTest {
         assertFalse(result.contains("员工手册.pdf"), "扩展名不应出现");
 
         // 孤块单独成组、无 source 属性
-        assertTrue(result.contains("<content>\n孤块正文\n</content>"), "docId 缺失应渲染为无 source 的独立块");
+        assertTrue(result.replace("\r\n", "\n").contains("<content>\n孤块正文\n</content>"), "docId 缺失应渲染为无 source 的独立块");
     }
 
     @Test
@@ -83,5 +94,62 @@ class DefaultContextFormatterTest {
         String result = formatter().formatKbContext(List.of(), Map.of("mc", chunks), 100);
 
         assertTrue(result.contains("第一块正文\n第二块正文"), "同文档块之间用单换行拼接");
+    }
+
+    @Test
+    void evidenceIdentityRetainsRankAndIndependentBoundariesForSameDocument() {
+        List<RetrievedChunk> chunks = List.of(
+                chunk("a3", "## 表2 接口参数\n表头甲 | 表头乙\n行甲 | 行乙", "docA", "手册.pdf", 3, 0.9f),
+                chunk("a1", "## 表1 系统参数\n列一 | 列二\n值一 | 值二", "docA", "手册.pdf", 1, 0.8f));
+
+        String result = identityFormatter().formatKbContext(List.of(), Map.of("mc", chunks), 10);
+
+        assertTrue(result.contains("chunk_id=\"a3\" doc_id=\"docA\" chunk_index=\"3\""));
+        assertTrue(result.contains("chunk_id=\"a1\" doc_id=\"docA\" chunk_index=\"1\""));
+        assertTrue(result.indexOf("## 表2") < result.indexOf("## 表1"), "身份模式保持检索相关性顺序");
+        assertEquals(2, result.split("</evidence>", -1).length - 1, "两个片段始终各有完整边界");
+        assertTrue(result.contains("不能据此认定正文、章节或表格连续"));
+        assertTrue(result.contains("不得跨片段混配"));
+        assertFalse(result.contains("source=\"手册.pdf\""));
+    }
+
+    @Test
+    void identityEscapesAttributesAndDoesNotInventMissingMetadata() {
+        List<RetrievedChunk> chunks = List.of(
+                chunk("a\"<b>&", "原文", "d\"<e>&", "手\"<册>&.pdf", null, 0.9f),
+                chunk(null, "未知来源原文", null, null, null, 0.8f));
+
+        String result = identityFormatter().formatKbContext(List.of(), Map.of("mc", chunks), 10);
+
+        assertTrue(result.contains("chunk_id=\"a&quot;&lt;b&gt;&amp;\""));
+        assertTrue(result.contains("doc_id=\"d&quot;&lt;e&gt;&amp;\""));
+        assertTrue(result.contains("source=\"手册&amp;\""));
+        assertTrue(result.contains("<content>\n<evidence rank=\"2\" chunk_id=\"unknown\" doc_id=\"unknown\" chunk_index=\"unknown\">"));
+        assertFalse(result.contains("第1章"));
+    }
+
+    @Test
+    void truncatedHtmlTableIsMarkedWithoutRepairingOrMixingItsText() {
+        String truncated = "<table><tr><th>系统A参数</th><td>10</td></tr>";
+        String complete = "<table><tr><th>系统B参数</th><td>20</td></tr></table>";
+        String result = identityFormatter().formatKbContext(List.of(), Map.of("mc", List.of(
+                chunk("x", truncated, "doc", "说明.pdf", 2, 0.9f),
+                chunk("y", complete, "doc", "说明.pdf", 3, 0.8f))), 10);
+
+        assertEquals(1, result.split("<evidence-note>", -1).length - 1);
+        assertTrue(result.contains("不得借用其他片段的表头或将两张表拼为一张"));
+        assertTrue(result.contains(truncated + "\n</evidence>"));
+        assertTrue(result.contains(complete + "\n</evidence>"));
+    }
+
+    @Test
+    void identityModeStillHonorsTopK() {
+        String result = identityFormatter().formatKbContext(List.of(), Map.of("mc", List.of(
+                chunk("x", "保留片段", "doc", "说明.pdf", 2, 0.9f),
+                chunk("y", "超出限制", "doc", "说明.pdf", 3, 0.8f))), 1);
+
+        assertTrue(result.contains("保留片段"));
+        assertFalse(result.contains("超出限制"));
+        assertFalse(result.contains("chunk_id=\"y\""));
     }
 }

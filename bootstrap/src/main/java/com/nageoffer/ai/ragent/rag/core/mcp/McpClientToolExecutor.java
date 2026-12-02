@@ -50,15 +50,15 @@ public class McpClientToolExecutor implements McpToolExecutor {
         try {
             Map<String, Object> args = parameters != null ? parameters : Map.of();
             CallToolResult result = mcpClient.callTool(new CallToolRequest(toolDefinition.name(), args));
-            log.info("MCP 远程工具调用完成, toolId={}, params={}, contentSize={}, elapsed={}ms",
-                    toolDefinition.name(), args,
+            log.info("MCP 远程工具调用完成, toolId={}, paramNames={}, contentSize={}, elapsed={}ms",
+                    toolDefinition.name(), args.keySet(),
                     result.content() != null ? result.content().size() : 0,
                     System.currentTimeMillis() - startMs);
             return result;
         } catch (Exception e) {
             String reason = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-            log.warn("MCP 远程工具调用异常, toolId={}, params={}, elapsed={}ms, reason={}",
-                    toolDefinition.name(), parameters,
+            log.warn("MCP 远程工具调用异常, toolId={}, paramNames={}, elapsed={}ms, reason={}",
+                    toolDefinition.name(), parameters == null ? List.of() : parameters.keySet(),
                     System.currentTimeMillis() - startMs, reason);
             return CallToolResult.builder()
                     .content(List.of(new TextContent("远程调用失败: " + reason)))

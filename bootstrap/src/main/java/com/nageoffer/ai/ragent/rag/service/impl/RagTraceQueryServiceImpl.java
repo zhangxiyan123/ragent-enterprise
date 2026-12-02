@@ -23,6 +23,10 @@ import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.nageoffer.ai.ragent.framework.context.LoginUser;
+import com.nageoffer.ai.ragent.framework.context.UserContext;
+import com.nageoffer.ai.ragent.framework.exception.ClientException;
 import com.nageoffer.ai.ragent.rag.controller.request.RagTraceRunPageRequest;
 import com.nageoffer.ai.ragent.rag.controller.vo.RagTraceDetailVO;
 import com.nageoffer.ai.ragent.rag.controller.vo.RagTraceNodeVO;
@@ -57,8 +61,11 @@ public class RagTraceQueryServiceImpl implements RagTraceQueryService {
 
     @Override
     public IPage<RagTraceRunVO> pageRuns(RagTraceRunPageRequest request) {
+        LoginUser caller = UserContext.requireUser();
         LambdaQueryWrapper<RagTraceRunDO> wrapper = Wrappers.lambdaQuery(RagTraceRunDO.class)
                 .orderByDesc(RagTraceRunDO::getStartTime);
+
+        applyOwnershipScope(wrapper, caller);
 
         if (StrUtil.isNotBlank(request.getTraceId())) {
             wrapper.eq(RagTraceRunDO::getTraceId, request.getTraceId());
@@ -73,7 +80,8 @@ public class RagTraceQueryServiceImpl implements RagTraceQueryService {
             wrapper.eq(RagTraceRunDO::getStatus, request.getStatus());
         }
 
-        IPage<RagTraceRunDO> pageResult = runMapper.selectPage(request, wrapper);
+        Page<RagTraceRunDO> page = new Page<>(request.getCurrent(), request.getSize());
+        IPage<RagTraceRunDO> pageResult = runMapper.selectPage(page, wrapper);
         Map<String, String> usernameMap = loadUsernameMap(pageResult.getRecords());
         Map<String, Long> ttftMap = loadTtftMap(pageResult.getRecords());
         return pageResult.convert(run -> toRunVO(run, usernameMap, ttftMap));
@@ -81,9 +89,7 @@ public class RagTraceQueryServiceImpl implements RagTraceQueryService {
 
     @Override
     public RagTraceDetailVO detail(String traceId) {
-        RagTraceRunDO run = runMapper.selectOne(Wrappers.lambdaQuery(RagTraceRunDO.class)
-                .eq(RagTraceRunDO::getTraceId, traceId)
-                .last("limit 1"));
+        RagTraceRunDO run = findAccessibleRun(traceId);
         if (run == null) {
             return null;
         }
@@ -91,17 +97,45 @@ public class RagTraceQueryServiceImpl implements RagTraceQueryService {
         Map<String, Long> ttftMap = loadTtftMap(List.of(run));
         return RagTraceDetailVO.builder()
                 .run(toRunVO(run, usernameMap, ttftMap))
-                .nodes(listNodes(traceId))
+                .nodes(listNodeRecords(traceId).stream().map(this::toNodeVO).toList())
                 .build();
     }
 
     @Override
     public List<RagTraceNodeVO> listNodes(String traceId) {
-        List<RagTraceNodeDO> nodes = nodeMapper.selectList(Wrappers.lambdaQuery(RagTraceNodeDO.class)
+        if (findAccessibleRun(traceId) == null) {
+            return List.of();
+        }
+        return listNodeRecords(traceId).stream().map(this::toNodeVO).toList();
+    }
+
+    private RagTraceRunDO findAccessibleRun(String traceId) {
+        LoginUser caller = UserContext.requireUser();
+        LambdaQueryWrapper<RagTraceRunDO> wrapper = Wrappers.lambdaQuery(RagTraceRunDO.class)
+                .eq(RagTraceRunDO::getTraceId, traceId);
+        applyOwnershipScope(wrapper, caller);
+        return runMapper.selectOne(wrapper.last("limit 1"));
+    }
+
+    private List<RagTraceNodeDO> listNodeRecords(String traceId) {
+        return nodeMapper.selectList(Wrappers.lambdaQuery(RagTraceNodeDO.class)
                 .eq(RagTraceNodeDO::getTraceId, traceId)
                 .orderByAsc(RagTraceNodeDO::getStartTime)
                 .orderByAsc(RagTraceNodeDO::getId));
-        return nodes.stream().map(this::toNodeVO).toList();
+    }
+
+    private boolean isAdmin(LoginUser caller) {
+        return "admin".equals(caller.getRole());
+    }
+
+    private void applyOwnershipScope(LambdaQueryWrapper<RagTraceRunDO> wrapper, LoginUser caller) {
+        if (isAdmin(caller)) {
+            return;
+        }
+        if (StrUtil.isBlank(caller.getUserId())) {
+            throw new ClientException("当前用户标识为空，拒绝查询链路数据");
+        }
+        wrapper.eq(RagTraceRunDO::getUserId, caller.getUserId());
     }
 
     private RagTraceRunVO toRunVO(RagTraceRunDO run, Map<String, String> usernameMap, Map<String, Long> ttftMap) {
@@ -213,6 +247,7 @@ public class RagTraceQueryServiceImpl implements RagTraceQueryService {
                 .durationMs(node.getDurationMs())
                 .startTime(node.getStartTime())
                 .endTime(node.getEndTime())
+                .extraData(node.getExtraData())
                 .build();
     }
 }

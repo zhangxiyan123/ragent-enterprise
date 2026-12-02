@@ -146,7 +146,9 @@ public class MinerUClient {
                 String body = readBodySafe(response);
                 throw new ServiceException("MinerU uploadFile 失败 code=" + response.code() + " body=" + body);
             }
-            log.info("MinerU 文件上传成功 size={} url={}", content.length, uploadUrl);
+            // uploadUrl is a short-lived OSS pre-signed credential. Logging the full value
+            // exposes AccessKeyId/Signature and turns ordinary application logs into secrets.
+            log.info("MinerU 文件上传成功 size={}", content.length);
         } catch (IOException e) {
             throw new ServiceException("MinerU uploadFile 网络异常: " + e.getMessage());
         }

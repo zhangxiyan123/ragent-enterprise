@@ -21,6 +21,7 @@ import com.nageoffer.ai.ragent.infra.chat.StreamCallback;
 import com.nageoffer.ai.ragent.infra.config.AIModelProperties;
 import com.nageoffer.ai.ragent.rag.core.memory.ConversationMemoryService;
 import com.nageoffer.ai.ragent.rag.service.ConversationGroupService;
+import com.nageoffer.ai.ragent.rag.service.ConversationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -36,6 +37,7 @@ public class StreamCallbackFactory {
     private final AIModelProperties modelProperties;
     private final ConversationMemoryService memoryService;
     private final ConversationGroupService conversationGroupService;
+    private final ConversationService conversationService;
     private final StreamTaskManager taskManager;
 
     /**
@@ -44,18 +46,22 @@ public class StreamCallbackFactory {
      * @param emitter        SSE 发射器
      * @param conversationId 会话ID
      * @param taskId         任务ID
+     * @param question       用户问题
      * @return StreamCallback 实例
      */
     public StreamCallback createChatEventHandler(SseEmitter emitter,
                                                  String conversationId,
-                                                 String taskId) {
+                                                 String taskId,
+                                                 String question) {
         StreamChatHandlerParams params = StreamChatHandlerParams.builder()
                 .emitter(emitter)
                 .conversationId(conversationId)
                 .taskId(taskId)
+                .question(question)
                 .modelProperties(modelProperties)
                 .memoryService(memoryService)
                 .conversationGroupService(conversationGroupService)
+                .conversationService(conversationService)
                 .taskManager(taskManager)
                 .build();
 

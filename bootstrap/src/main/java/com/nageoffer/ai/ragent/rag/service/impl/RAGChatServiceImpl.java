@@ -21,12 +21,14 @@ import cn.hutool.core.util.IdUtil;
 import cn.hutool.core.util.StrUtil;
 import com.nageoffer.ai.ragent.framework.context.UserContext;
 import com.nageoffer.ai.ragent.infra.chat.StreamCallback;
-import com.nageoffer.ai.ragent.rag.service.ratelimit.ChatQueueLimiter;
+import com.nageoffer.ai.ragent.rag.eval.ChatEvaluationCapture;
+import com.nageoffer.ai.ragent.rag.eval.ChatEvaluationContext;
 import com.nageoffer.ai.ragent.rag.service.RAGChatService;
 import com.nageoffer.ai.ragent.rag.service.handler.StreamCallbackFactory;
 import com.nageoffer.ai.ragent.rag.service.handler.StreamTaskManager;
 import com.nageoffer.ai.ragent.rag.service.pipeline.StreamChatContext;
 import com.nageoffer.ai.ragent.rag.service.pipeline.StreamChatPipeline;
+import com.nageoffer.ai.ragent.rag.service.ratelimit.ChatQueueLimiter;
 import com.nageoffer.ai.ragent.rag.trace.StreamChatTraceRunner;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -49,12 +51,36 @@ public class RAGChatServiceImpl implements RAGChatService {
 
     @Override
     public void streamChat(String question, String conversationId, Boolean deepThinking, SseEmitter emitter) {
+        streamChat(question, conversationId, deepThinking, emitter, false);
+    }
+
+    @Override
+    public void streamEvaluationChat(String question, String conversationId, Boolean deepThinking, SseEmitter emitter) {
+        streamChat(question, conversationId, deepThinking, emitter, true);
+    }
+
+    private void streamChat(String question, String conversationId, Boolean deepThinking,
+                            SseEmitter emitter, boolean evaluation) {
         String actualConversationId = StrUtil.isBlank(conversationId) ? IdUtil.getSnowflakeNextIdStr() : conversationId;
         String taskId = IdUtil.getSnowflakeNextIdStr();
-        StreamCallback callback = callbackFactory.createChatEventHandler(emitter, actualConversationId, taskId);
+        ChatEvaluationCapture capture = evaluation
+                ? new ChatEvaluationCapture(question, actualConversationId, taskId, emitter) : null;
+        StreamCallback callback = callbackFactory.createChatEventHandler(emitter, actualConversationId, taskId, question);
+        if (capture != null) {
+            try {
+                capture.ensureTransportOpen();
+            } catch (RuntimeException failure) {
+                taskManager.unregister(taskId);
+                throw failure;
+            }
+        }
 
         chatQueueLimiter.enqueue(question, actualConversationId, emitter,
-                () -> traceRunner.run(question, actualConversationId, taskId, callback, traceAware -> {
+                () -> ChatEvaluationContext.run(capture, () -> traceRunner.run(
+                        question, actualConversationId, taskId, callback, traceAware -> {
+                    if (capture != null) {
+                        capture.ensureTransportOpen();
+                    }
                     StreamChatContext ctx = StreamChatContext.builder()
                             .question(question)
                             .conversationId(actualConversationId)
@@ -62,9 +88,17 @@ public class RAGChatServiceImpl implements RAGChatService {
                             .deepThinking(Boolean.TRUE.equals(deepThinking))
                             .userId(UserContext.getUserId())
                             .callback(traceAware)
+                            .evaluationCapture(capture)
                             .build();
                     chatPipeline.execute(ctx);
-                }));
+                })), capture == null ? null : () -> {
+                    try {
+                        capture.error("QUEUE_REJECTED:PIPELINE_NOT_EXECUTED");
+                        capture.emit("ERROR");
+                    } finally {
+                        taskManager.unregister(taskId);
+                    }
+                }, capture == null ? null : taskId);
     }
 
     @Override

@@ -24,8 +24,8 @@ import org.springframework.stereotype.Component;
 /**
  * 评测模式配置
  * <p>
- * 用途：控制评测专用接口（/rag/eval/sync）和 AOP 切面是否启用
- * 生产环境默认 false，评测环境通过 -Dragent.eval.enabled=true 或独立 profile 开启
+ * 控制检索评测接口 /rag/eval 和同次 Chat 证据接口 /rag/eval/chat 是否注册。
+ * 默认关闭；评测环境通过 --app.eval.enabled=true 或独立 profile 开启。
  */
 @Data
 @Component
@@ -35,8 +35,8 @@ public class EvalProperties {
     /**
      * 是否启用评测模式
      * <p>
-     * false（默认）：EvalController 和 EvalRetrievalCaptureAspect 不注册，零运行时开销
-     * true：注册评测接口和切面，用于评测项目调用
+     * false（默认）：评测 Controller 不注册。
+     * true：注册评测接口；Chat 证据接口还要求 admin 角色。
      */
     private boolean enabled = false;
 }

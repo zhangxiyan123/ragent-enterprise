@@ -25,17 +25,15 @@ import com.nageoffer.ai.ragent.rag.config.SearchChannelProperties;
 import com.nageoffer.ai.ragent.rag.core.intent.IntentNode;
 import com.nageoffer.ai.ragent.rag.core.intent.NodeScore;
 import com.nageoffer.ai.ragent.rag.core.intent.NodeScoreFilters;
-import com.nageoffer.ai.ragent.rag.core.mcp.McpParameterExtractor;
-import com.nageoffer.ai.ragent.rag.core.mcp.McpToolExecutor;
-import com.nageoffer.ai.ragent.rag.core.mcp.McpToolRegistry;
+import com.nageoffer.ai.ragent.rag.core.mcp.TracedMcpToolInvoker;
 import com.nageoffer.ai.ragent.rag.core.prompt.ContextFormatter;
 import com.nageoffer.ai.ragent.rag.core.prompt.PromptTemplateLoader;
 import com.nageoffer.ai.ragent.rag.dto.KbResult;
 import com.nageoffer.ai.ragent.rag.dto.RetrievalContext;
 import com.nageoffer.ai.ragent.rag.dto.SubQuestionIntent;
+import com.nageoffer.ai.ragent.rag.eval.ChatEvaluationContext;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import io.modelcontextprotocol.spec.McpSchema.TextContent;
-import io.modelcontextprotocol.spec.McpSchema.Tool;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -44,7 +42,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.stream.Collectors;
@@ -64,8 +61,7 @@ public class RetrievalEngine {
     private final SearchChannelProperties searchProperties;
     private final ContextFormatter contextFormatter;
     private final PromptTemplateLoader templateLoader;
-    private final McpParameterExtractor mcpParameterExtractor;
-    private final McpToolRegistry mcpToolRegistry;
+    private final TracedMcpToolInvoker tracedMcpToolInvoker;
     private final MultiChannelRetrievalEngine multiChannelRetrievalEngine;
     private final Executor ragContextExecutor;
     private final Executor mcpBatchExecutor;
@@ -75,6 +71,9 @@ public class RetrievalEngine {
      */
     @RagTraceNode(name = "retrieval-engine", type = "RETRIEVE")
     public RetrievalContext retrieve(List<SubQuestionIntent> subIntents) {
+        if (ChatEvaluationContext.current() != null) {
+            ChatEvaluationContext.current().retrievalObserved();
+        }
         if (CollUtil.isEmpty(subIntents)) {
             return RetrievalContext.builder()
                     .intentChunks(Map.of())
@@ -95,8 +94,9 @@ public class RetrievalEngine {
                             try {
                                 return buildSubQuestionContext(si, budget);
                             } catch (Exception e) {
+                                ChatEvaluationContext.error("SUBQUESTION_RETRIEVAL_FAILED", e);
                                 log.error("子问题上下文构建失败，降级为空上下文，question：{}", si.subQuestion(), e);
-                                return new SubQuestionContext(si.subQuestion(), "", "", Map.of());
+                                return new SubQuestionContext(si.subQuestion(), "", "", Map.of(), List.of());
                             }
                         },
                         ragContextExecutor
@@ -105,6 +105,11 @@ public class RetrievalEngine {
         List<SubQuestionContext> contexts = tasks.stream()
                 .map(CompletableFuture::join)
                 .toList();
+        if (ChatEvaluationContext.current() != null) {
+            ChatEvaluationContext.current().retrievalRanking(contexts.size());
+            // Join preserves input subquestion order; do not turn task completion order into relevance rank.
+            contexts.forEach(context -> ChatEvaluationContext.current().selectedContexts(context.selectedChunks(), null));
+        }
 
         Map<String, List<RetrievedChunk>> mergedIntentChunks = new HashMap<>();
         for (SubQuestionContext context : contexts) {
@@ -159,7 +164,10 @@ public class RetrievalEngine {
                 ? executeMcpAndMerge(intent.subQuestion(), mcpIntents)
                 : "";
 
-        return new SubQuestionContext(intent.subQuestion(), kbResult.groupedContext(), mcpContext, kbResult.intentChunks());
+        List<RetrievedChunk> selectedChunks = kbResult.intentChunks().values().stream().findFirst()
+                .orElse(List.of()).stream().limit(budget.contextTopK()).toList();
+        return new SubQuestionContext(intent.subQuestion(), kbResult.groupedContext(), mcpContext,
+                kbResult.intentChunks(), selectedChunks);
     }
 
     private void appendSection(StringBuilder builder, String section, int index, String question, String context) {
@@ -223,6 +231,9 @@ public class RetrievalEngine {
         if (CollUtil.isEmpty(mcpIntentScores)) {
             return Map.of();
         }
+        if (ChatEvaluationContext.current() != null) {
+            ChatEvaluationContext.current().scheduledTools(mcpIntentScores.size());
+        }
 
         List<CompletableFuture<ToolOutput>> futures = mcpIntentScores.stream()
                 .map(ns -> CompletableFuture.supplyAsync(
@@ -253,20 +264,7 @@ public class RetrievalEngine {
     }
 
     private CallToolResult executeSingleMcpTool(String question, IntentNode intentNode) {
-        String toolId = intentNode.getMcpToolId();
-        Optional<McpToolExecutor> executorOpt = mcpToolRegistry.getExecutor(toolId);
-        if (executorOpt.isEmpty()) {
-            log.warn("MCP 工具不存在: {}", toolId);
-            return null;
-        }
-
-        McpToolExecutor executor = executorOpt.get();
-        Tool tool = executor.getToolDefinition();
-
-        String customParamPrompt = intentNode.getParamPromptTemplate();
-        Map<String, Object> params = mcpParameterExtractor.extractParameters(question, tool, customParamPrompt);
-
-        return executor.execute(params != null ? params : new HashMap<>());
+        return tracedMcpToolInvoker.execute(question, intentNode);
     }
 
     private record ToolOutput(String toolId, CallToolResult result) {
@@ -275,6 +273,7 @@ public class RetrievalEngine {
     private record SubQuestionContext(String question,
                                       String kbContext,
                                       String mcpContext,
-                                      Map<String, List<RetrievedChunk>> intentChunks) {
+                                      Map<String, List<RetrievedChunk>> intentChunks,
+                                      List<RetrievedChunk> selectedChunks) {
     }
 }

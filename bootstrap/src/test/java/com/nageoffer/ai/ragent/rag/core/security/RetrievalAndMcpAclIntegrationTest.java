@@ -29,6 +29,7 @@ import com.nageoffer.ai.ragent.rag.core.intent.IntentClassifier;
 import com.nageoffer.ai.ragent.rag.core.intent.IntentNode;
 import com.nageoffer.ai.ragent.rag.core.intent.IntentResolver;
 import com.nageoffer.ai.ragent.rag.core.intent.NodeScore;
+import com.nageoffer.ai.ragent.rag.core.keyword.EsKeywordRetrieverService;
 import com.nageoffer.ai.ragent.rag.core.mcp.McpParameterExtractor;
 import com.nageoffer.ai.ragent.rag.core.mcp.McpToolExecutor;
 import com.nageoffer.ai.ragent.rag.core.mcp.McpToolRegistry;
@@ -185,5 +186,15 @@ class RetrievalAndMcpAclIntegrationTest {
         assertTrue(Boolean.TRUE.equals(denied.isError()));
         verifyNoInteractions(extractor);
         verifyNoInteractions(executor);
+    }
+
+    @Test
+    void esDepartmentFilterValuesSupportBothKeywordAndLegacyLowercaseTextMappings() {
+        List<String> values = EsKeywordRetrieverService.buildDepartmentFilterValues("FINANCE");
+        assertTrue(values.contains("FINANCE"));
+        assertTrue(values.contains("finance"));
+        assertTrue(values.contains("ALL"));
+        assertTrue(values.contains("all"));
+        assertTrue(values.contains("*"));
     }
 }

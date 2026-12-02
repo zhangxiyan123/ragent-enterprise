@@ -36,7 +36,10 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 /**
  * 基于 Elasticsearch 的关键词检索服务
@@ -96,21 +99,22 @@ public class EsKeywordRetrieverService implements KeywordRetrieverService {
                                                     .mustNot(mn -> mn.exists(e -> e.field("security_level")))))));
 
                                     // 部门前置下推：无部门限制 或 命中用户部门 / 通配符
+                                    // 同时兼容新建索引（keyword）与存量动态映射索引（text 小写分词 + .keyword 子字段）
                                     String userDept = DepartmentMatcher.normalizeSingle(accessFilter.userDepartment());
                                     if (!DepartmentMatcher.WILDCARD_ALL.equals(userDept)
                                             && !DepartmentMatcher.WILDCARD_STAR.equals(userDept)) {
-                                        List<FieldValue> deptValues = new ArrayList<>();
-                                        deptValues.add(FieldValue.of(DepartmentMatcher.WILDCARD_ALL));
-                                        deptValues.add(FieldValue.of(DepartmentMatcher.WILDCARD_STAR));
-                                        if (StrUtil.isNotBlank(userDept)) {
-                                            deptValues.add(FieldValue.of(userDept));
-                                        }
+                                        List<FieldValue> deptValues = buildDepartmentFilterValues(userDept).stream()
+                                                .map(FieldValue::of)
+                                                .toList();
                                         b.filter(f -> f.bool(db -> db
                                                 .minimumShouldMatch("1")
                                                 .should(sh -> sh.bool(nb -> nb
                                                         .mustNot(mn -> mn.exists(e -> e.field("allowed_departments")))))
                                                 .should(sh -> sh.terms(t -> t
                                                         .field("allowed_departments")
+                                                        .terms(tv -> tv.value(deptValues))))
+                                                .should(sh -> sh.terms(t -> t
+                                                        .field("allowed_departments.keyword")
                                                         .terms(tv -> tv.value(deptValues))))));
                                     }
                                 }
@@ -129,6 +133,21 @@ public class EsKeywordRetrieverService implements KeywordRetrieverService {
             log.error("ES 关键词检索失败, index={}, collections={}, query={}", index, collectionNames, query, e);
             return List.of();
         }
+    }
+
+    /**
+     * 构造兼容大小写的部门 terms 过滤值列表（兼容 ES 存量 text 字段小写分词与新建 keyword 字段）
+     */
+    public static List<String> buildDepartmentFilterValues(String normalizedUserDept) {
+        Set<String> values = new LinkedHashSet<>();
+        values.add(DepartmentMatcher.WILDCARD_ALL);
+        values.add(DepartmentMatcher.WILDCARD_ALL.toLowerCase(Locale.ROOT));
+        values.add(DepartmentMatcher.WILDCARD_STAR);
+        if (StrUtil.isNotBlank(normalizedUserDept)) {
+            values.add(normalizedUserDept);
+            values.add(normalizedUserDept.toLowerCase(Locale.ROOT));
+        }
+        return new ArrayList<>(values);
     }
 
     private RetrievedChunk toChunk(Hit<KeywordHitDocument> hit) {

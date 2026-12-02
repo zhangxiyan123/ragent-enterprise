@@ -66,4 +66,14 @@ public class KnowledgeDocumentUploadRequest {
      * 仅在 processMode=pipeline 时有效
      */
     private String pipelineId;
+
+    /**
+     * 文档访问密级：1=公开, 2=内部, 3=机密, 4=绝密（为空表示继承知识库密级）
+     */
+    private Integer securityLevel;
+
+    /**
+     * 文档级允许访问的部门列表（逗号分隔）
+     */
+    private String allowedDepartments;
 }

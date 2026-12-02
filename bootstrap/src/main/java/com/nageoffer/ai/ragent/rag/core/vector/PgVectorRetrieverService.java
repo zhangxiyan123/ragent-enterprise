@@ -17,7 +17,10 @@
 
 package com.nageoffer.ai.ragent.rag.core.vector;
 
+import cn.hutool.core.util.StrUtil;
+import com.nageoffer.ai.ragent.framework.security.DepartmentMatcher;
 import com.nageoffer.ai.ragent.rag.core.retrieval.RetrieveRequest;
+import com.nageoffer.ai.ragent.rag.core.security.AccessFilter;
 import com.nageoffer.ai.ragent.framework.convention.RetrievedChunk;
 import com.nageoffer.ai.ragent.framework.trace.RagTraceNode;
 import com.nageoffer.ai.ragent.infra.embedding.EmbeddingService;
@@ -27,6 +30,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.List;
 
 @Slf4j
@@ -48,8 +52,8 @@ public class PgVectorRetrieverService implements VectorRetrieverService {
 
     @Override
     public List<RetrievedChunk> retrieveByVector(float[] vector, RetrieveRequest request) {
-        // 单库检索：按 collection_name 列过滤，走 btree 索引
-        return queryByCollections(vector, List.of(request.getCollectionName()), request.getTopK());
+        // 单库检索：按 collection_name 列 + 安全密级/部门 JSONB 条件前置下推
+        return queryByCollections(vector, List.of(request.getCollectionName()), request.getTopK(), request.getAccessFilter());
     }
 
     @Override
@@ -60,21 +64,31 @@ public class PgVectorRetrieverService implements VectorRetrieverService {
     @Override
     @RagTraceNode(name = "pgvector-global-retrieve", type = "VECTOR_RETRIEVE")
     public List<RetrievedChunk> retrieveGlobal(String query, List<String> collectionNames, int candidateBudget) {
+        return retrieveGlobal(query, collectionNames, candidateBudget, null);
+    }
+
+    @Override
+    @RagTraceNode(name = "pgvector-global-retrieve", type = "VECTOR_RETRIEVE")
+    public List<RetrievedChunk> retrieveGlobal(String query,
+                                               List<String> collectionNames,
+                                               int candidateBudget,
+                                               AccessFilter accessFilter) {
         if (collectionNames == null || collectionNames.isEmpty()) {
             return List.of();
         }
         List<Float> embedding = embeddingService.embed(query);
         float[] vector = normalize(toArray(embedding));
-        // 全局检索：单条 SQL 在多库范围内做带总预算的 TopN 召回，替代逐库 fan-out
-        return queryByCollections(vector, collectionNames, candidateBudget);
+        // 全局检索：单条 SQL 在多库范围内做带总预算与安全过滤的 TopN 召回
+        return queryByCollections(vector, collectionNames, candidateBudget, accessFilter);
     }
 
     /**
-     * 在指定 collection 范围内执行一次向量相似度检索
-     * <p>
-     * 单库与全局共用此方法：单库传单元素列表，全局传多元素列表
+     * 在指定 collection 范围内执行一次带安全前置过滤（Pre-filtering）的向量相似度检索
      */
-    private List<RetrievedChunk> queryByCollections(float[] vector, List<String> collectionNames, int limit) {
+    private List<RetrievedChunk> queryByCollections(float[] vector,
+                                                    List<String> collectionNames,
+                                                    int limit,
+                                                    AccessFilter accessFilter) {
         // 提升召回率；迭代扫描保证过滤后仍能填满 LIMIT，消除过滤向量检索的召回悬崖（pgvector >= 0.8）
         // noinspection SqlDialectInspection,SqlNoDataSourceInspection
         jdbcTemplate.execute("SET hnsw.ef_search = 200");
@@ -84,23 +98,61 @@ public class PgVectorRetrieverService implements VectorRetrieverService {
         String vectorLiteral = toVectorLiteral(vector);
         String placeholders = collectionNames.stream().map(c -> "?").collect(java.util.stream.Collectors.joining(", "));
 
-        Object[] args = new Object[collectionNames.size() + 3];
-        args[0] = vectorLiteral;
-        for (int i = 0; i < collectionNames.size(); i++) {
-            args[i + 1] = collectionNames.get(i);
-        }
-        args[collectionNames.size() + 1] = vectorLiteral;
-        args[collectionNames.size() + 2] = limit;
+        StringBuilder sql = new StringBuilder(
+                "SELECT id, content, 1 - (embedding <=> ?::vector) AS score " +
+                        "FROM t_knowledge_vector WHERE collection_name IN (" + placeholders + ")"
+        );
+        List<Object> args = new ArrayList<>(collectionNames.size() + 6);
+        args.add(vectorLiteral);
+        args.addAll(collectionNames);
+
+        appendAccessFilterSql(sql, args, accessFilter);
+
+        sql.append(" ORDER BY embedding <=> ?::vector LIMIT ?");
+        args.add(vectorLiteral);
+        args.add(limit);
 
         // noinspection SqlDialectInspection,SqlNoDataSourceInspection
-        return jdbcTemplate.query("SELECT id, content, 1 - (embedding <=> ?::vector) AS score FROM t_knowledge_vector WHERE collection_name IN (" + placeholders + ") ORDER BY embedding <=> ?::vector LIMIT ?",
+        return jdbcTemplate.query(
+                sql.toString(),
                 (rs, rowNum) -> RetrievedChunk.builder()
                         .id(rs.getString("id"))
                         .text(rs.getString("content"))
                         .score(rs.getFloat("score"))
                         .build(),
-                args
+                args.toArray()
         );
+    }
+
+    /**
+     * 拼接 pgvector JSONB 安全前置过滤子句（密级 <= userLevel 且满足部门约束）
+     */
+    static void appendAccessFilterSql(StringBuilder sql, List<Object> args, AccessFilter accessFilter) {
+        if (accessFilter == null || !accessFilter.shouldEnforce()) {
+            return;
+        }
+        sql.append(" AND COALESCE((metadata->>'security_level')::int, 1) <= ?");
+        args.add(accessFilter.maxSecurityLevel());
+
+        String userDept = DepartmentMatcher.normalizeSingle(accessFilter.userDepartment());
+        if (DepartmentMatcher.WILDCARD_ALL.equals(userDept) || DepartmentMatcher.WILDCARD_STAR.equals(userDept)) {
+            return;
+        }
+        if (StrUtil.isNotBlank(userDept)) {
+            sql.append(" AND (metadata->'allowed_departments' IS NULL")
+                    .append(" OR jsonb_typeof(metadata->'allowed_departments') <> 'array'")
+                    .append(" OR jsonb_array_length(metadata->'allowed_departments') = 0")
+                    .append(" OR metadata->'allowed_departments' @> jsonb_build_array(?::text)")
+                    .append(" OR metadata->'allowed_departments' @> '[\"ALL\"]'::jsonb")
+                    .append(" OR metadata->'allowed_departments' @> '[\"*\"]'::jsonb)");
+            args.add(userDept);
+        } else {
+            sql.append(" AND (metadata->'allowed_departments' IS NULL")
+                    .append(" OR jsonb_typeof(metadata->'allowed_departments') <> 'array'")
+                    .append(" OR jsonb_array_length(metadata->'allowed_departments') = 0")
+                    .append(" OR metadata->'allowed_departments' @> '[\"ALL\"]'::jsonb")
+                    .append(" OR metadata->'allowed_departments' @> '[\"*\"]'::jsonb)");
+        }
     }
 
     private float[] normalize(float[] vector) {

@@ -171,6 +171,37 @@ public class EsKeywordIndexService implements KeywordIndexService {
         }
     }
 
+    @Override
+    public void updateDocumentSecurityMetadata(String collectionName,
+                                               String docId,
+                                               int securityLevel,
+                                               List<String> allowedDepartments) {
+        try {
+            List<String> depts = allowedDepartments == null ? List.of() : allowedDepartments;
+            Map<String, co.elastic.clients.json.JsonData> params = new HashMap<>();
+            params.put("level", co.elastic.clients.json.JsonData.of(securityLevel));
+            params.put("depts", co.elastic.clients.json.JsonData.of(depts));
+            esClient.updateByQuery(u -> u
+                    .index(sharedIndex())
+                    .ignoreUnavailable(true)
+                    .allowNoIndices(true)
+                    .query(q -> q.bool(b -> b
+                            .filter(f -> f.term(t -> t.field("collection_name").value(collectionName)))
+                            .filter(f -> f.term(t -> t.field("doc_id").value(docId)))))
+                    .script(s -> s
+                            .lang("painless")
+                            .source("ctx._source.security_level = params.level; ctx._source.allowed_departments = params.depts;")
+                            .params(params)));
+            log.info("ES 关键词索引安全元数据同步成功, collection={}, docId={}, securityLevel={}",
+                    collectionName, docId, securityLevel);
+        } catch (Exception e) {
+            if (isNotFound(e)) {
+                return;
+            }
+            log.warn("ES 关键词索引安全元数据同步失败, collection={}, docId={}", collectionName, docId, e);
+        }
+    }
+
     private boolean isNotFound(Exception e) {
         return e instanceof ElasticsearchException esException
                 && esException.response() != null
@@ -209,6 +240,8 @@ public class EsKeywordIndexService implements KeywordIndexService {
                             .properties("outline", p -> p.text(t -> t.analyzer(analyzer).searchAnalyzer(searchAnalyzer)))
                             .properties("collection_name", p -> p.keyword(k -> k))
                             .properties("doc_id", p -> p.keyword(k -> k))
+                            .properties("security_level", p -> p.integer(i -> i))
+                            .properties("allowed_departments", p -> p.keyword(k -> k))
                             .properties("block_type", p -> p.keyword(k -> k))
                             .properties("chunk_index", p -> p.integer(i -> i))));
             log.info("ES 关键词共享索引已创建, index={}, analyzer={}/{}", index, analyzer, searchAnalyzer);
@@ -232,6 +265,20 @@ public class EsKeywordIndexService implements KeywordIndexService {
         doc.put("content", content);
         doc.put("collection_name", collectionName);
         doc.put("doc_id", docId);
+        int securityLevel = 1;
+        List<String> allowedDepartments = List.of();
+        if (chunk.getMetadata() != null) {
+            Object levelObj = chunk.getMetadata().get("security_level");
+            if (levelObj instanceof Number num) {
+                securityLevel = num.intValue();
+            }
+            Object deptsObj = chunk.getMetadata().get("allowed_departments");
+            if (deptsObj instanceof List<?> list) {
+                allowedDepartments = list.stream().map(String::valueOf).toList();
+            }
+        }
+        doc.put("security_level", securityLevel);
+        doc.put("allowed_departments", allowedDepartments);
         if (chunk.getIndex() != null) {
             doc.put("chunk_index", chunk.getIndex());
         }

@@ -57,6 +57,7 @@ public class GraphSearchChannel implements SearchChannel {
     private final LightRagClient lightRagClient;
     private final GraphProperties graphProperties;
     private final SearchChannelProperties properties;
+    private final KbCollectionProvider kbCollectionProvider;
 
     @Override
     public String getName() {
@@ -77,11 +78,19 @@ public class GraphSearchChannel implements SearchChannel {
     public SearchChannelResult search(SearchContext context) {
         long startTime = System.currentTimeMillis();
         try {
-            // 有 KB 意图则收敛到命中库过滤，否则空集=查全局图不过滤（与向量通道自动作用域一致：意图优先、无意图全局）
-            List<String> collections = extractIntentCollections(context);
+            // 严格收敛到当前用户有权访问的知识库 collection 集合，杜绝 LightRAG 单图无限制跨密级/跨部门泄漏
+            List<String> intentCollections = extractIntentCollections(context);
+            List<String> collections = CollUtil.isNotEmpty(intentCollections)
+                    ? kbCollectionProvider.filterAuthorizedCollections(intentCollections, context.getAccessPrincipal())
+                    : kbCollectionProvider.listAccessibleCollections(context.getAccessPrincipal());
+
+            boolean enforceAcl = context.getAccessFilter() != null && context.getAccessFilter().shouldEnforce();
+            if (enforceAcl && CollUtil.isEmpty(collections)) {
+                log.info("当前用户无授权图谱知识库范围，跳过图谱检索防止单图越权泄露");
+                return emptyResult(startTime);
+            }
 
             int baseTopK = context.getBudget().recallBudget();
-            // 过滤生效时上浮请求量补召回；全局不过滤则用基础量
             int topK = CollUtil.isEmpty(collections) ? baseTopK : baseTopK * FILTER_TOPK_BOOST;
             String queryMode = graphProperties.getLightrag().getQueryMode();
 

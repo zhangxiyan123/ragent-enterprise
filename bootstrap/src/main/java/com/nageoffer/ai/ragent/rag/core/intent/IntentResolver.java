@@ -18,6 +18,10 @@
 package com.nageoffer.ai.ragent.rag.core.intent;
 
 import cn.hutool.core.collection.CollUtil;
+import com.nageoffer.ai.ragent.knowledge.dao.entity.KnowledgeBaseDO;
+import com.nageoffer.ai.ragent.knowledge.dao.mapper.KnowledgeBaseMapper;
+import com.nageoffer.ai.ragent.rag.core.security.AccessPrincipal;
+import com.nageoffer.ai.ragent.rag.core.security.KnowledgeAccessPolicy;
 import com.nageoffer.ai.ragent.rag.dto.IntentCandidate;
 import com.nageoffer.ai.ragent.rag.dto.IntentGroup;
 import com.nageoffer.ai.ragent.rag.dto.SubQuestionIntent;
@@ -25,6 +29,7 @@ import com.nageoffer.ai.ragent.framework.trace.RagTraceNode;
 import com.nageoffer.ai.ragent.rag.core.rewrite.RewriteResult;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
@@ -47,6 +52,18 @@ public class IntentResolver {
     @Qualifier("defaultIntentClassifier")
     private final IntentClassifier intentClassifier;
     private final Executor intentClassifyExecutor;
+    private KnowledgeAccessPolicy accessPolicy;
+    private KnowledgeBaseMapper knowledgeBaseMapper;
+
+    @Autowired(required = false)
+    public void setAccessPolicy(KnowledgeAccessPolicy accessPolicy) {
+        this.accessPolicy = accessPolicy;
+    }
+
+    @Autowired(required = false)
+    public void setKnowledgeBaseMapper(KnowledgeBaseMapper knowledgeBaseMapper) {
+        this.knowledgeBaseMapper = knowledgeBaseMapper;
+    }
 
     @RagTraceNode(name = "intent-resolve", type = "INTENT")
     public List<SubQuestionIntent> resolve(RewriteResult rewriteResult) {
@@ -90,10 +107,61 @@ public class IntentResolver {
 
     private List<NodeScore> classifyIntents(String question) {
         List<NodeScore> scores = intentClassifier.classifyTargets(question);
-        return scores.stream()
+        List<NodeScore> filtered = scores.stream()
                 .filter(ns -> ns.getScore() >= INTENT_MIN_SCORE)
+                .toList();
+        filtered = filterAuthorizedIntents(filtered);
+        return filtered.stream()
                 .limit(MAX_INTENT_COUNT)
                 .toList();
+    }
+
+    /**
+     * 前置意图权限裁剪：过滤掉当前用户无权访问的高密级/非授权部门知识库意图与 MCP 工具意图，
+     * 避免下游歧义澄清或意图引导文案反向暴露高密级库名称（防侧信道泄露）。
+     */
+    private List<NodeScore> filterAuthorizedIntents(List<NodeScore> scores) {
+        if (CollUtil.isEmpty(scores) || accessPolicy == null || !accessPolicy.isAccessControlEnabled()) {
+            return scores;
+        }
+        AccessPrincipal principal = accessPolicy.currentPrincipal();
+        if (principal.isBypass()) {
+            return scores;
+        }
+        Map<String, KnowledgeBaseDO> kbById = new HashMap<>();
+        if (knowledgeBaseMapper != null) {
+            List<String> kbIds = scores.stream()
+                    .map(NodeScore::getNode)
+                    .filter(n -> n != null && n.isKB() && n.getKbId() != null && !n.getKbId().isBlank())
+                    .map(IntentNode::getKbId)
+                    .distinct()
+                    .toList();
+            if (!kbIds.isEmpty()) {
+                List<KnowledgeBaseDO> kbs = knowledgeBaseMapper.selectByIds(kbIds);
+                if (kbs != null) {
+                    for (KnowledgeBaseDO kb : kbs) {
+                        if (kb != null && kb.getId() != null) {
+                            kbById.put(kb.getId(), kb);
+                        }
+                    }
+                }
+            }
+        }
+        List<NodeScore> authorized = new ArrayList<>(scores.size());
+        for (NodeScore ns : scores) {
+            IntentNode node = ns.getNode();
+            if (node == null) {
+                continue;
+            }
+            KnowledgeBaseDO boundKb = node.getKbId() == null ? null : kbById.get(node.getKbId());
+            if (accessPolicy.canAccessIntentNode(principal, node, boundKb)) {
+                authorized.add(ns);
+            } else {
+                log.info("[INTENT-ACL-PRUNED] 裁剪越权意图节点, userId={}, level={}, dept={}, intentId={}, kind={}",
+                        principal.userId(), principal.securityLevel(), principal.department(), node.getId(), node.getKind());
+            }
+        }
+        return authorized;
     }
 
     /**

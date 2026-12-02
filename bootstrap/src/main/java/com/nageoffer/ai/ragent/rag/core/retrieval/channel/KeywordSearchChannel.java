@@ -75,7 +75,8 @@ public class KeywordSearchChannel implements SearchChannel {
             }
 
             int topK = context.getBudget().recallBudget();
-            List<RetrievedChunk> chunks = keywordRetriever.search(context.getMainQuestion(), collections, topK);
+            List<RetrievedChunk> chunks = keywordRetriever.search(
+                    context.getMainQuestion(), collections, topK, context.getAccessFilter());
 
             long latency = System.currentTimeMillis() - startTime;
             log.info("关键词检索完成，知识库={}，检索到 {} 个 Chunk，耗时 {}ms", collections, chunks.size(), latency);
@@ -98,7 +99,10 @@ public class KeywordSearchChannel implements SearchChannel {
      */
     private List<String> resolveCollections(SearchContext context) {
         List<String> intentCollections = extractIntentCollections(context);
-        return CollUtil.isNotEmpty(intentCollections) ? intentCollections : globalCollections();
+        if (CollUtil.isNotEmpty(intentCollections)) {
+            return kbCollectionProvider.filterAuthorizedCollections(intentCollections, context.getAccessPrincipal());
+        }
+        return kbCollectionProvider.listAccessibleCollections(context.getAccessPrincipal());
     }
 
     /**

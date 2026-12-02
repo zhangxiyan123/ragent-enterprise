@@ -21,6 +21,7 @@ import cn.hutool.core.util.StrUtil;
 import com.nageoffer.ai.ragent.framework.convention.RetrievedChunk;
 import com.nageoffer.ai.ragent.knowledge.service.impl.ChunkMetadataResolver;
 import com.nageoffer.ai.ragent.knowledge.service.impl.ChunkMetadataResolver.ChunkMeta;
+import com.nageoffer.ai.ragent.knowledge.service.impl.ChunkMetadataResolver.ChunkSecurityMeta;
 import com.nageoffer.ai.ragent.rag.config.RAGConfigProperties;
 import com.nageoffer.ai.ragent.rag.core.retrieval.channel.SearchChannelResult;
 import com.nageoffer.ai.ragent.rag.core.retrieval.channel.SearchContext;
@@ -72,17 +73,23 @@ public class MetadataEnrichmentPostProcessor implements SearchResultPostProcesso
 
         List<String> chunkIds = chunks.stream().map(RetrievedChunk::getId).toList();
         Map<String, ChunkMeta> metaById = chunkMetadataResolver.resolve(chunkIds);
+        Map<String, ChunkSecurityMeta> securityById = chunkMetadataResolver.resolveSecurity(chunkIds);
 
-        // 1）按 chunkId 富化：向量 / 关键词证据的 chunk.id 即向量库主键，回表补齐 docId / 序号 / 标题
+        // 1）按 chunkId 富化：向量 / 关键词证据的 chunk.id 即向量库主键，回表补齐 docId / 序号 / 标题 / 知识库 / 密级
         // 原地富化，保持相关性顺序不变
         for (RetrievedChunk chunk : chunks) {
             ChunkMeta meta = metaById.get(chunk.getId());
-            if (meta == null) {
-                continue;
+            if (meta != null) {
+                chunk.setDocId(meta.docId());
+                chunk.setChunkIndex(meta.chunkIndex());
+                chunk.setDocName(meta.docName());
             }
-            chunk.setDocId(meta.docId());
-            chunk.setChunkIndex(meta.chunkIndex());
-            chunk.setDocName(meta.docName());
+            ChunkSecurityMeta secMeta = securityById.get(chunk.getId());
+            if (secMeta != null) {
+                chunk.setKbId(secMeta.kbId());
+                chunk.setKbName(secMeta.kbName());
+                chunk.setSecurityLevel(secMeta.effectiveSecurityLevel());
+            }
         }
 
         // 2）按 docId 补标题：图谱证据的 chunk.id 非向量库主键、上一步未命中，但已带归属 docId，

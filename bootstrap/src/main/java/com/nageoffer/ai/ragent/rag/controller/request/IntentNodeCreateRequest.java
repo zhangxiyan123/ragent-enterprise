@@ -41,6 +41,8 @@ public class IntentNodeCreateRequest {
     private String description;
     private List<String> examples;
     private String mcpToolId;
+    private Integer minSecurityLevel;
+    private String allowedDepartments;
     private Integer topK;
     private Integer kind;
     private Integer sortOrder;

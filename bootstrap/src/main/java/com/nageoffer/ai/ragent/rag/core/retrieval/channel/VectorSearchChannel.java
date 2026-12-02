@@ -30,7 +30,9 @@ import org.springframework.stereotype.Component;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executor;
+import java.util.stream.Collectors;
 
 /**
  * 向量检索通道
@@ -164,31 +166,42 @@ public class VectorSearchChannel implements SearchChannel {
      * 意图作用域：并行检索命中库（每库按 recallBudget 召回，node.topK 可覆盖为该意图绝对深度）
      */
     private List<RetrievedChunk> retrieveByIntent(SearchContext context, List<NodeScore> kbIntents) {
-        log.info("执行向量检索（意图作用域），命中 {} 个 KB 意图，问题：{}", kbIntents.size(), context.getMainQuestion());
+        List<String> intentCollections = NodeScoreFilters.kbCollections(kbIntents);
+        List<String> authorizedCollections = kbCollectionProvider.filterAuthorizedCollections(
+                intentCollections, context.getAccessPrincipal());
+        if (authorizedCollections.isEmpty()) {
+            log.info("意图命中的知识库均无访问权限，向量意图检索返回空结果");
+            return List.of();
+        }
+        Set<String> allowedSet = authorizedCollections.stream().collect(Collectors.toSet());
+        List<NodeScore> authorizedIntents = kbIntents.stream()
+                .filter(ns -> ns.getNode() != null && allowedSet.contains(ns.getNode().getCollectionName()))
+                .toList();
+        log.info("执行向量检索（意图作用域），命中 {} 个授权 KB 意图，问题：{}", authorizedIntents.size(), context.getMainQuestion());
         return intentRetriever.retrieveByIntents(
-                context.getMainQuestion(), kbIntents, context.getBudget().recallBudget());
+                context.getMainQuestion(), authorizedIntents, context.getBudget().recallBudget(), context.getAccessFilter());
     }
 
     /**
-     * 全局作用域：跨全部有效库检索（PG 单条 SQL 带总预算 / 其他后端逐库并行 fan-out 兜底）
+     * 全局作用域：跨全部当前用户有权访问的知识库检索（PG/Milvus 单条查询下推密级与部门条件）
      */
     private List<RetrievedChunk> retrieveGlobal(SearchContext context) {
         log.info("执行向量检索（全局作用域），问题：{}", context.getMainQuestion());
 
-        List<String> collections = kbCollectionProvider.listActiveCollections();
+        List<String> collections = kbCollectionProvider.listAccessibleCollections(context.getAccessPrincipal());
         if (collections.isEmpty()) {
-            log.warn("未找到任何 KB collection，跳过全局检索");
+            log.warn("当前用户无可访问的 KB collection，跳过全局向量检索");
             return List.of();
         }
 
         SearchChannelProperties.Global config = properties.getChannels().getVector().getGlobal();
         if (retrieverService.supportsGlobalRetrieval()) {
-            // 后端支持单次全局检索（如 PG）：一条带总预算的 SQL 跨库召回。candidate-budget 未配置时跟随 Rerank 候选池上限
             int budget = config.resolveCandidateBudget(context.getBudget().candidateLimit());
-            return retrieverService.retrieveGlobal(context.getMainQuestion(), collections, budget);
+            return retrieverService.retrieveGlobal(
+                    context.getMainQuestion(), collections, budget, context.getAccessFilter());
         }
-        // 后端不支持单次全局检索时：退化为逐库并行 fan-out 兜底，每库取候选预算，合并后交下游截断
         int perCollectionBudget = config.resolveCandidateBudget(context.getBudget().candidateLimit());
-        return globalRetriever.executeParallelRetrieval(context.getMainQuestion(), collections, perCollectionBudget);
+        return globalRetriever.retrieveByCollections(
+                context.getMainQuestion(), collections, perCollectionBudget, context.getAccessFilter());
     }
 }

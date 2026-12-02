@@ -18,6 +18,7 @@
 package com.nageoffer.ai.ragent.rag.core.vector;
 
 import com.nageoffer.ai.ragent.rag.core.retrieval.RetrieveRequest;
+import com.nageoffer.ai.ragent.rag.core.security.AccessFilter;
 import com.nageoffer.ai.ragent.framework.convention.RetrievedChunk;
 
 import java.util.List;
@@ -125,6 +126,16 @@ public interface VectorRetrieverService {
      */
     default List<RetrievedChunk> retrieveGlobal(String query, List<String> collectionNames, int candidateBudget) {
         throw new UnsupportedOperationException("该检索后端不支持单次全局检索");
+    }
+
+    /**
+     * 带安全访问控制过滤下推的单次全局检索
+     */
+    default List<RetrievedChunk> retrieveGlobal(String query,
+                                                List<String> collectionNames,
+                                                int candidateBudget,
+                                                AccessFilter accessFilter) {
+        return retrieveGlobal(query, collectionNames, candidateBudget);
     }
 }
 

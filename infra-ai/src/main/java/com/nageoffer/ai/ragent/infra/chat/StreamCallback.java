@@ -17,6 +17,10 @@
 
 package com.nageoffer.ai.ragent.infra.chat;
 
+import com.nageoffer.ai.ragent.framework.convention.SourceCitation;
+
+import java.util.List;
+
 /**
  * 流式响应回调接口（StreamCallback）
  * <p>
@@ -60,6 +64,14 @@ public interface StreamCallback {
      * @param content 当前推送的思考内容
      */
     default void onThinking(String content) {
+    }
+
+    /**
+     * 推送本次 RAG 回答命中的结构化知识溯源列表（已通过 ACL 权限过滤与 PII 脱敏）
+     *
+     * @param sources 引用溯源条目列表
+     */
+    default void onSources(List<SourceCitation> sources) {
     }
 
     /**

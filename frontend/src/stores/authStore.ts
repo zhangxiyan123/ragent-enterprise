@@ -35,7 +35,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         username: data.username || username,
         role: data.role,
         token: data.token,
-        avatar: data.avatar
+        avatar: data.avatar,
+        securityLevel: data.securityLevel,
+        department: data.department
       };
       storage.setToken(user.token);
       storage.setUser(user);

@@ -75,6 +75,16 @@ public class KeywordSyncingVectorStoreService implements VectorStoreService {
         syncKeyword(null, () -> keywordIndexService.deleteChunksByIds(collectionName, chunkIds));
     }
 
+    @Override
+    public void updateDocumentSecurityMetadata(String collectionName,
+                                               String docId,
+                                               int securityLevel,
+                                               List<String> allowedDepartments) {
+        delegate.updateDocumentSecurityMetadata(collectionName, docId, securityLevel, allowedDepartments);
+        syncKeyword(docId, () -> keywordIndexService.updateDocumentSecurityMetadata(
+                collectionName, docId, securityLevel, allowedDepartments));
+    }
+
     /**
      * best-effort 执行关键词同步，失败仅告警，不影响向量主链路
      */

@@ -23,6 +23,8 @@ import com.nageoffer.ai.ragent.user.dao.entity.UserDO;
 import com.nageoffer.ai.ragent.user.dao.mapper.UserMapper;
 import com.nageoffer.ai.ragent.framework.context.LoginUser;
 import com.nageoffer.ai.ragent.framework.context.UserContext;
+import com.nageoffer.ai.ragent.framework.security.DepartmentMatcher;
+import com.nageoffer.ai.ragent.framework.security.SecurityLevel;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -71,16 +73,29 @@ public class UserContextInterceptor implements HandlerInterceptor {
 
         String loginId = StpUtil.getLoginIdAsString();
         UserDO user = userMapper.selectById(loginId);
+        if (user == null) {
+            return true;
+        }
 
+        int effectiveLevel = resolveUserSecurityLevel(user);
         UserContext.set(
                 LoginUser.builder()
-                        .userId(user.getId().toString())
+                        .userId(user.getId())
                         .username(user.getUsername())
                         .role(user.getRole())
                         .avatar(StrUtil.isBlank(user.getAvatar()) ? DEFAULT_AVATAR_URL : user.getAvatar())
+                        .securityLevel(effectiveLevel)
+                        .department(DepartmentMatcher.normalizeSingle(user.getDepartment()))
                         .build()
         );
         return true;
+    }
+
+    private int resolveUserSecurityLevel(UserDO user) {
+        if (user.getSecurityLevel() == null && "admin".equalsIgnoreCase(user.getRole())) {
+            return SecurityLevel.SECRET.getCode();
+        }
+        return SecurityLevel.normalize(user.getSecurityLevel());
     }
 
     @Override

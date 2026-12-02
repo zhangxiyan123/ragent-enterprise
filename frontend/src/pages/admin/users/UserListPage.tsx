@@ -15,6 +15,7 @@ import type { PageResult, UserItem, UserCreatePayload, UserUpdatePayload } from 
 import { createUser, deleteUser, getUsersPage, updateUser } from "@/services/userService";
 import { getErrorMessage } from "@/utils/error";
 import { RelativeTime } from "@/components/RelativeTime";
+import { SECURITY_LEVEL_OPTIONS, SecurityLevelBadge } from "@/components/common/SecurityLevelBadge";
 
 const PAGE_SIZE = 10;
 
@@ -27,6 +28,8 @@ const buildEmptyForm = () => ({
   username: "",
   password: "",
   role: "user",
+  securityLevel: "1",
+  department: "",
   avatar: ""
 });
 
@@ -99,6 +102,8 @@ export function UserListPage() {
       username: user.username || "",
       password: "",
       role: user.role || "user",
+      securityLevel: String(user.securityLevel ?? (user.role === "admin" ? 4 : 1)),
+      department: user.department || "",
       avatar: user.avatar || ""
     });
     setDialogState({ open: true, mode: "edit", user });
@@ -122,6 +127,8 @@ export function UserListPage() {
           username: trimmedUsername,
           password: trimmedPassword,
           role: form.role || "user",
+          securityLevel: Number(form.securityLevel) || 1,
+          department: form.department.trim() || undefined,
           avatar: form.avatar?.trim() || undefined
         };
         await createUser(payload);
@@ -132,6 +139,8 @@ export function UserListPage() {
         const payload: UserUpdatePayload = {
           username: trimmedUsername,
           role: form.role || "user",
+          securityLevel: Number(form.securityLevel) || 1,
+          department: form.department.trim(),
           avatar: form.avatar?.trim() || undefined,
           password: trimmedPassword || undefined
         };
@@ -186,11 +195,13 @@ export function UserListPage() {
             <Table className="min-w-[860px]">
               <TableHeader>
                 <TableRow>
-                  <TableHead className="w-[240px]">用户</TableHead>
-                  <TableHead className="w-[140px]">角色</TableHead>
-                  <TableHead className="w-[180px]">创建时间</TableHead>
-                  <TableHead className="w-[180px]">更新时间</TableHead>
-                  <TableHead className="w-[160px] text-left">操作</TableHead>
+                  <TableHead className="w-[220px]">用户</TableHead>
+                  <TableHead className="w-[100px]">角色</TableHead>
+                  <TableHead className="w-[110px]">访问密级</TableHead>
+                  <TableHead className="w-[120px]">所属部门</TableHead>
+                  <TableHead className="w-[160px]">创建时间</TableHead>
+                  <TableHead className="w-[160px]">更新时间</TableHead>
+                  <TableHead className="w-[150px] text-left">操作</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -216,6 +227,18 @@ export function UserListPage() {
                       </TableCell>
                       <TableCell>
                         <Badge variant={user.role === "admin" ? "default" : "secondary"}>{roleLabel}</Badge>
+                      </TableCell>
+                      <TableCell>
+                        <SecurityLevelBadge level={user.securityLevel ?? (user.role === "admin" ? 4 : 1)} />
+                      </TableCell>
+                      <TableCell>
+                        {user.department ? (
+                          <Badge variant="outline" className="text-xs font-normal">
+                            {user.department}
+                          </Badge>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">未分配</span>
+                        )}
                       </TableCell>
                       <TableCell><RelativeTime value={user.createTime} /></TableCell>
                       <TableCell><RelativeTime value={user.updateTime} /></TableCell>
@@ -308,6 +331,34 @@ export function UserListPage() {
                   ))}
                 </SelectContent>
               </Select>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <label className="text-sm font-medium">访问密级</label>
+                <Select
+                  value={form.securityLevel}
+                  onValueChange={(value) => setForm((prev) => ({ ...prev, securityLevel: value }))}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="选择密级" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {SECURITY_LEVEL_OPTIONS.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <label className="text-sm font-medium">所属部门</label>
+                <Input
+                  value={form.department}
+                  onChange={(event) => setForm((prev) => ({ ...prev, department: event.target.value }))}
+                  placeholder="如 HR / FINANCE / RD"
+                />
+              </div>
             </div>
             <div className="space-y-2">
               <label className="text-sm font-medium">头像</label>

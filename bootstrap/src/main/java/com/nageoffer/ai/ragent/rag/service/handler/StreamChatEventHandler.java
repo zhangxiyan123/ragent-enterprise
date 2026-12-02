@@ -17,6 +17,7 @@
 
 package com.nageoffer.ai.ragent.rag.service.handler;
 
+import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import com.nageoffer.ai.ragent.rag.dao.entity.ConversationDO;
 import com.nageoffer.ai.ragent.rag.dto.CompletionPayload;
@@ -25,6 +26,7 @@ import com.nageoffer.ai.ragent.rag.dto.MetaPayload;
 import com.nageoffer.ai.ragent.rag.enums.SSEEventType;
 import com.nageoffer.ai.ragent.framework.context.UserContext;
 import com.nageoffer.ai.ragent.framework.convention.ChatMessage;
+import com.nageoffer.ai.ragent.framework.convention.SourceCitation;
 import com.nageoffer.ai.ragent.framework.web.SseEmitterSender;
 import com.nageoffer.ai.ragent.infra.chat.StreamCallback;
 import com.nageoffer.ai.ragent.infra.config.AIModelProperties;
@@ -33,6 +35,7 @@ import lombok.extern.slf4j.Slf4j;
 import com.nageoffer.ai.ragent.rag.service.ConversationGroupService;
 import com.nageoffer.ai.ragent.rag.service.ConversationService;
 
+import java.util.List;
 import java.util.Optional;
 
 @Slf4j
@@ -56,6 +59,7 @@ public class StreamChatEventHandler implements StreamCallback {
     private final StringBuilder thinking = new StringBuilder();
     private long thinkingStartMs;
     private int thinkingDurationSeconds;
+    private List<SourceCitation> citations = List.of();
 
     /**
      * 使用参数对象构造（推荐）
@@ -119,6 +123,9 @@ public class StreamChatEventHandler implements StreamCallback {
             try {
                 String thinkingContent = thinking.isEmpty() ? null : thinking.toString();
                 ChatMessage message = ChatMessage.assistant(content, thinkingContent, resolveThinkingDuration());
+                if (CollUtil.isNotEmpty(citations)) {
+                    message.setCitations(citations);
+                }
                 messageId = memoryService.append(conversationId, userId, message);
             } catch (Exception e) {
                 log.error("取消时持久化消息失败，conversationId：{}", conversationId, e);
@@ -159,6 +166,15 @@ public class StreamChatEventHandler implements StreamCallback {
     }
 
     @Override
+    public void onSources(List<SourceCitation> sources) {
+        if (taskManager.isCancelled(taskId) || CollUtil.isEmpty(sources)) {
+            return;
+        }
+        this.citations = sources;
+        sender.sendEvent(SSEEventType.SOURCES.value(), sources);
+    }
+
+    @Override
     public void onComplete() {
         if (taskManager.isCancelled(taskId)) {
             return;
@@ -167,6 +183,9 @@ public class StreamChatEventHandler implements StreamCallback {
         try {
             String thinkingContent = thinking.isEmpty() ? null : thinking.toString();
             ChatMessage message = ChatMessage.assistant(answer.toString(), thinkingContent, resolveThinkingDuration());
+            if (CollUtil.isNotEmpty(citations)) {
+                message.setCitations(citations);
+            }
             messageId = memoryService.append(conversationId, userId, message);
         } catch (Exception e) {
             log.error("对话完成时持久化消息失败，conversationId：{}", conversationId, e);

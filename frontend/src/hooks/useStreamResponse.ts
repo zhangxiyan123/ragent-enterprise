@@ -1,9 +1,10 @@
-import type { CompletionPayload, MessageDeltaPayload, StreamMetaPayload } from "@/types";
+import type { CompletionPayload, MessageDeltaPayload, SourceCitation, StreamMetaPayload } from "@/types";
 
 export interface StreamHandlers {
   onMeta?: (payload: StreamMetaPayload) => void;
   onMessage?: (payload: MessageDeltaPayload) => void;
   onThinking?: (payload: MessageDeltaPayload) => void;
+  onSources?: (payload: SourceCitation[]) => void;
   onFinish?: (payload: CompletionPayload) => void;
   onDone?: () => void;
   onCancel?: (payload: CompletionPayload) => void;
@@ -61,6 +62,11 @@ async function readSseStream(response: Response, handlers: StreamHandlers, signa
             handlers.onThinking?.(messagePayload);
           }
           handlers.onMessage?.(messagePayload);
+        }
+        break;
+      case "sources":
+        if (Array.isArray(payload)) {
+          handlers.onSources?.(payload as SourceCitation[]);
         }
         break;
       case "finish":

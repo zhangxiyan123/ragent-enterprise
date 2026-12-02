@@ -69,4 +69,19 @@ public class RetrievedChunk {
      * 检索后由元数据富化补齐 未富化时为 null
      */
     private String docName;
+
+    /**
+     * 所属知识库 ID（权限校验与引用溯源使用）
+     */
+    private String kbId;
+
+    /**
+     * 所属知识库名称（引用溯源展示使用）
+     */
+    private String kbName;
+
+    /**
+     * 生效密级（1=公开, 2=内部, 3=机密, 4=绝密）
+     */
+    private Integer securityLevel;
 }

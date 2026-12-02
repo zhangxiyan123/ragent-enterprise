@@ -33,6 +33,7 @@ import { Button } from "@/components/ui/button";
 
 import { createKnowledgeBase } from "@/services/knowledgeService";
 import { getSystemSettings, type ModelCandidate } from "@/services/settingsService";
+import { SECURITY_LEVEL_OPTIONS } from "@/components/common/SecurityLevelBadge";
 import { getErrorMessage } from "@/utils/error";
 
 const formSchema = z.object({
@@ -43,6 +44,8 @@ const formSchema = z.object({
     .min(1, "请输入Collection名称")
     .max(50, "名称不能超过50个字符")
     .regex(/^[a-z0-9]+$/, "只能包含小写英文字母和数字"),
+  minSecurityLevel: z.string().default("1"),
+  allowedDepartments: z.string().max(255, "部门配置过长").optional().default(""),
 });
 
 type FormValues = z.infer<typeof formSchema>;
@@ -68,6 +71,8 @@ export function CreateKnowledgeBaseDialog({
       name: "",
       embeddingModel: "",
       collectionName: "",
+      minSecurityLevel: "1",
+      allowedDepartments: "",
     },
   });
 
@@ -111,7 +116,13 @@ export function CreateKnowledgeBaseDialog({
   const onSubmit = async (values: FormValues) => {
     try {
       setLoading(true);
-      await createKnowledgeBase(values);
+      await createKnowledgeBase({
+        name: values.name,
+        embeddingModel: values.embeddingModel,
+        collectionName: values.collectionName,
+        minSecurityLevel: Number(values.minSecurityLevel) || 1,
+        allowedDepartments: values.allowedDepartments?.trim() || undefined,
+      });
       toast.success("创建成功");
       form.reset();
       onOpenChange(false);
@@ -130,6 +141,8 @@ export function CreateKnowledgeBaseDialog({
         name: "",
         embeddingModel: "",
         collectionName: "",
+        minSecurityLevel: "1",
+        allowedDepartments: "",
       });
     }
     onOpenChange(nextOpen);
@@ -226,6 +239,49 @@ export function CreateKnowledgeBaseDialog({
                 </FormItem>
               )}
             />
+
+            <div className="grid grid-cols-2 gap-3">
+              <FormField
+                control={form.control}
+                name="minSecurityLevel"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>最低访问密级</FormLabel>
+                    <Select value={field.value} onValueChange={field.onChange}>
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue placeholder="选择密级" />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        {SECURITY_LEVEL_OPTIONS.map((opt) => (
+                          <SelectItem key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <FormDescription>低于该密级的员工不可检索</FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name="allowedDepartments"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>可见部门</FormLabel>
+                    <FormControl>
+                      <Input placeholder="留空不限，如 HR,FINANCE" {...field} />
+                    </FormControl>
+                    <FormDescription>多个部门用逗号分隔</FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
 
             <DialogFooter>
               <Button

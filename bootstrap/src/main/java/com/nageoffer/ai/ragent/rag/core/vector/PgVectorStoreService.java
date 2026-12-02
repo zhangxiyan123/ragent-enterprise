@@ -98,6 +98,29 @@ public class PgVectorStoreService implements VectorStoreService {
         );
     }
 
+    @Override
+    public void updateDocumentSecurityMetadata(String collectionName,
+                                               String docId,
+                                               int securityLevel,
+                                               List<String> allowedDepartments) {
+        Map<String, Object> patch = new LinkedHashMap<>();
+        patch.put("security_level", securityLevel);
+        patch.put("allowed_departments", allowedDepartments == null ? List.of() : allowedDepartments);
+        try {
+            String patchJson = objectMapper.writeValueAsString(patch);
+            // noinspection SqlDialectInspection,SqlNoDataSourceInspection
+            int updated = jdbcTemplate.update(
+                    "UPDATE t_knowledge_vector SET metadata = COALESCE(metadata, '{}'::jsonb) || ?::jsonb " +
+                            "WHERE collection_name = ? AND metadata->>'doc_id' = ?",
+                    patchJson, collectionName, docId
+            );
+            log.info("同步更新 PostgreSQL 向量安全元数据成功，collectionName={}, docId={}, securityLevel={}, updated={}",
+                    collectionName, docId, securityLevel, updated);
+        } catch (Exception e) {
+            log.warn("同步更新 PostgreSQL 向量安全元数据失败，collectionName={}, docId={}", collectionName, docId, e);
+        }
+    }
+
     private String buildMetadataJson(String docId, VectorChunk chunk) {
         Map<String, Object> meta = new LinkedHashMap<>();
         if (chunk.getMetadata() != null) {
@@ -106,6 +129,8 @@ public class PgVectorStoreService implements VectorStoreService {
 
         meta.put("doc_id", docId);
         meta.put("chunk_index", chunk.getIndex());
+        meta.putIfAbsent("security_level", 1);
+        meta.putIfAbsent("allowed_departments", List.of());
         try {
             return objectMapper.writeValueAsString(meta);
         } catch (Exception e) {

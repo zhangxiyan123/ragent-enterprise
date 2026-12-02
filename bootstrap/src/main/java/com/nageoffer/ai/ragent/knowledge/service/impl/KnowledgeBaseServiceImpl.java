@@ -39,10 +39,14 @@ import com.nageoffer.ai.ragent.framework.context.UserContext;
 import com.nageoffer.ai.ragent.framework.exception.ClientException;
 import com.nageoffer.ai.ragent.framework.exception.ServiceException;
 import com.nageoffer.ai.ragent.framework.mq.producer.MessageQueueProducer;
+import com.nageoffer.ai.ragent.framework.security.DepartmentMatcher;
+import com.nageoffer.ai.ragent.framework.security.SecurityLevel;
 import com.nageoffer.ai.ragent.knowledge.mq.event.KnowledgeBaseCleanupEvent;
+import com.nageoffer.ai.ragent.rag.core.security.KnowledgeAccessPolicy;
 import com.nageoffer.ai.ragent.rag.core.vector.VectorSpaceId;
 import com.nageoffer.ai.ragent.rag.core.vector.VectorSpaceSpec;
 import com.nageoffer.ai.ragent.rag.core.vector.VectorStoreAdmin;
+import com.nageoffer.ai.ragent.rag.core.vector.VectorStoreService;
 import com.nageoffer.ai.ragent.rag.service.FileStorageService;
 import com.nageoffer.ai.ragent.knowledge.service.KnowledgeBaseService;
 import lombok.RequiredArgsConstructor;
@@ -69,6 +73,8 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     private final FileStorageService fileStorageService;
     private final MessageQueueProducer messageQueueProducer;
     private final BizChangeLogContext bizChangeLogContext;
+    private final VectorStoreService vectorStoreService;
+    private final KnowledgeAccessPolicy accessPolicy;
 
     @Value("knowledge-base-cleanup_topic${unique-name:}")
     private String cleanupTopic;
@@ -106,10 +112,15 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             throw new ServiceException("Collection 名称已存在：" + requestParam.getCollectionName());
         }
 
+        int minSecurityLevel = resolveMinSecurityLevel(requestParam.getMinSecurityLevel());
+        String allowedDepartments = DepartmentMatcher.normalizeAllowed(requestParam.getAllowedDepartments());
+
         KnowledgeBaseDO kbDO = KnowledgeBaseDO.builder()
                 .name(requestParam.getName())
                 .embeddingModel(requestParam.getEmbeddingModel())
                 .collectionName(requestParam.getCollectionName())
+                .minSecurityLevel(minSecurityLevel)
+                .allowedDepartments(allowedDepartments)
                 .createdBy(UserContext.getUsername())
                 .updatedBy(UserContext.getUsername())
                 .deleted(0)
@@ -165,12 +176,30 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             kb.setEmbeddingModel(requestParam.getEmbeddingModel());
         }
 
+        boolean securityChanged = false;
         if (StringUtils.hasText(requestParam.getName())) {
             kb.setName(requestParam.getName());
+        }
+        if (requestParam.getMinSecurityLevel() != null) {
+            int level = resolveMinSecurityLevel(requestParam.getMinSecurityLevel());
+            if (!Objects.equals(kb.getMinSecurityLevel(), level)) {
+                kb.setMinSecurityLevel(level);
+                securityChanged = true;
+            }
+        }
+        if (requestParam.getAllowedDepartments() != null) {
+            String normalizedDepts = DepartmentMatcher.normalizeAllowed(requestParam.getAllowedDepartments());
+            if (!Objects.equals(kb.getAllowedDepartments(), normalizedDepts)) {
+                kb.setAllowedDepartments(normalizedDepts);
+                securityChanged = true;
+            }
         }
 
         kb.setUpdatedBy(UserContext.getUsername());
         knowledgeBaseMapper.updateById(kb);
+        if (securityChanged) {
+            syncKnowledgeBaseDocumentsSecurity(kb);
+        }
         bizChangeLogContext.put(requestParam.getId(), before, knowledgeBaseMapper.selectById(requestParam.getId()));
     }
 
@@ -207,12 +236,32 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             throw new ServiceException("知识库名称已存在：" + requestParam.getName());
         }
 
+        boolean securityChanged = false;
+        if (requestParam.getMinSecurityLevel() != null) {
+            int level = resolveMinSecurityLevel(requestParam.getMinSecurityLevel());
+            if (!Objects.equals(kb.getMinSecurityLevel(), level)) {
+                kb.setMinSecurityLevel(level);
+                securityChanged = true;
+            }
+        }
+        if (requestParam.getAllowedDepartments() != null) {
+            String normalizedDepts = DepartmentMatcher.normalizeAllowed(requestParam.getAllowedDepartments());
+            if (!Objects.equals(kb.getAllowedDepartments(), normalizedDepts)) {
+                kb.setAllowedDepartments(normalizedDepts);
+                securityChanged = true;
+            }
+        }
+
         kb.setName(requestParam.getName());
         kb.setUpdatedBy(UserContext.getUsername());
         knowledgeBaseMapper.updateById(kb);
+        if (securityChanged) {
+            syncKnowledgeBaseDocumentsSecurity(kb);
+        }
         bizChangeLogContext.put(kbId, before, knowledgeBaseMapper.selectById(kbId));
 
-        log.info("成功重命名知识库, kbId={}, newName={}", kbId, requestParam.getName());
+        log.info("成功更新知识库, kbId={}, newName={}, minSecurityLevel={}, allowedDepartments={}",
+                kbId, requestParam.getName(), kb.getMinSecurityLevel(), kb.getAllowedDepartments());
     }
 
     @Override
@@ -309,9 +358,40 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         }
         return result.convert(each -> {
             KnowledgeBaseVO vo = BeanUtil.toBean(each, KnowledgeBaseVO.class);
+            vo.setMinSecurityLevel(SecurityLevel.normalize(each.getMinSecurityLevel()));
             Long docCount = docCountMap.get(each.getId());
             vo.setDocumentCount(docCount != null ? docCount : 0L);
             return vo;
         });
+    }
+
+    private int resolveMinSecurityLevel(Integer level) {
+        if (level == null) {
+            return SecurityLevel.PUBLIC.getCode();
+        }
+        if (!SecurityLevel.isValid(level)) {
+            throw new ClientException("知识库密级不合法，必须为 1(公开)~4(绝密)");
+        }
+        return level;
+    }
+
+    /**
+     * 知识库密级或可见部门变更后，实时同步该库下所有文档的向量/关键词索引安全元数据
+     */
+    private void syncKnowledgeBaseDocumentsSecurity(KnowledgeBaseDO kb) {
+        List<KnowledgeDocumentDO> docs = knowledgeDocumentMapper.selectList(
+                Wrappers.lambdaQuery(KnowledgeDocumentDO.class)
+                        .eq(KnowledgeDocumentDO::getKbId, kb.getId())
+                        .eq(KnowledgeDocumentDO::getDeleted, 0)
+        );
+        if (CollUtil.isEmpty(docs)) {
+            return;
+        }
+        for (KnowledgeDocumentDO doc : docs) {
+            int effectiveLevel = accessPolicy.effectiveSecurityLevel(kb, doc);
+            List<String> effectiveDepts = List.copyOf(accessPolicy.effectiveAllowedDepartments(kb, doc));
+            vectorStoreService.updateDocumentSecurityMetadata(
+                    kb.getCollectionName(), doc.getId(), effectiveLevel, effectiveDepts);
+        }
     }
 }

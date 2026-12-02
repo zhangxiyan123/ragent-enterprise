@@ -36,6 +36,8 @@ public class UserVO {
     private String id;
     private String username;
     private String role;
+    private Integer securityLevel;
+    private String department;
     private String avatar;
     private Date createTime;
     private Date updateTime;

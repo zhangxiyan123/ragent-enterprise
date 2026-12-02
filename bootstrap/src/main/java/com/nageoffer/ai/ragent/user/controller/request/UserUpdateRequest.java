@@ -44,4 +44,14 @@ public class UserUpdateRequest {
      * 头像地址
      */
     private String avatar;
+
+    /**
+     * 访问密级：1=公开, 2=内部, 3=机密, 4=绝密
+     */
+    private Integer securityLevel;
+
+    /**
+     * 所属部门编码（如 HR / FINANCE / RD / ALL）
+     */
+    private String department;
 }

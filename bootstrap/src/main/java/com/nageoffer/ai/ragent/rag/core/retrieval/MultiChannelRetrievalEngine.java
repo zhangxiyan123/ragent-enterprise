@@ -23,12 +23,17 @@ import com.nageoffer.ai.ragent.framework.trace.RagTraceNode;
 import com.nageoffer.ai.ragent.rag.core.retrieval.channel.SearchChannel;
 import com.nageoffer.ai.ragent.rag.core.retrieval.channel.SearchChannelResult;
 import com.nageoffer.ai.ragent.rag.core.retrieval.channel.SearchContext;
+import com.nageoffer.ai.ragent.rag.core.retrieval.postprocessor.AccessControlPostProcessor;
 import com.nageoffer.ai.ragent.rag.core.retrieval.postprocessor.SearchResultPostProcessor;
+import com.nageoffer.ai.ragent.rag.core.security.AccessFilter;
+import com.nageoffer.ai.ragent.rag.core.security.AccessPrincipal;
+import com.nageoffer.ai.ragent.rag.core.security.KnowledgeAccessPolicy;
 import com.nageoffer.ai.ragent.rag.dto.SubQuestionIntent;
 import com.nageoffer.ai.ragent.rag.eval.ChatEvaluationContext;
 import com.nageoffer.ai.ragent.rag.trace.TracePayloadRecorder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.Comparator;
@@ -57,6 +62,12 @@ public class MultiChannelRetrievalEngine {
     private final List<SearchResultPostProcessor> postProcessors;
     private final Executor ragRetrievalExecutor;
     private final TracePayloadRecorder tracePayloadRecorder;
+    private KnowledgeAccessPolicy accessPolicy;
+
+    @Autowired(required = false)
+    public void setAccessPolicy(KnowledgeAccessPolicy accessPolicy) {
+        this.accessPolicy = accessPolicy;
+    }
 
     /**
      * 执行多通道检索（仅 KB 场景）
@@ -79,7 +90,7 @@ public class MultiChannelRetrievalEngine {
 
         // 【阶段2：后置处理器链】
         List<RetrievedChunk> chunks = executePostProcessors(channelResults, context);
-        recordTracePayload(channelResults, chunks, budget);
+        recordTracePayload(channelResults, chunks, budget, context);
         return chunks;
     }
 
@@ -195,6 +206,10 @@ public class MultiChannelRetrievalEngine {
                 );
             } catch (Exception e) {
                 ChatEvaluationContext.error("RETRIEVAL_POSTPROCESSOR_FAILED:" + processor.getName(), e);
+                if (processor instanceof AccessControlPostProcessor) {
+                    log.error("安全访问控制后置处理器 {} 执行异常，按 Fail-Closed 中止返回空结果", processor.getName(), e);
+                    return List.of();
+                }
                 log.error("后置处理器 {} 执行失败，跳过该处理器", processor.getName(), e);
                 // 继续执行下一个处理器，不中断整个链
             }
@@ -217,6 +232,13 @@ public class MultiChannelRetrievalEngine {
     private void recordTracePayload(List<SearchChannelResult> channelResults,
                                     List<RetrievedChunk> chunks,
                                     RetrievalBudget budget) {
+        recordTracePayload(channelResults, chunks, budget, null);
+    }
+
+    private void recordTracePayload(List<SearchChannelResult> channelResults,
+                                    List<RetrievedChunk> chunks,
+                                    RetrievalBudget budget,
+                                    SearchContext context) {
         List<Map<String, Object>> channels = channelResults.stream().map(result -> {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("name", result.getChannelName());
@@ -231,17 +253,26 @@ public class MultiChannelRetrievalEngine {
             item.put("docId", chunk.getDocId());
             item.put("chunkIndex", chunk.getChunkIndex());
             item.put("score", chunk.getScore());
+            item.put("securityLevel", chunk.getSecurityLevel());
             return item;
         }).toList();
-        tracePayloadRecorder.record(Map.of(
-                "kind", "retrieval_summary",
-                "budget", Map.of(
-                        "recall", budget.recallBudget(),
-                        "rerankCandidates", budget.candidateLimit(),
-                        "contextTopK", budget.contextTopK()),
-                "channels", channels,
-                "selectedChunks", selected
-        ));
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("kind", "retrieval_summary");
+        payload.put("budget", Map.of(
+                "recall", budget.recallBudget(),
+                "rerankCandidates", budget.candidateLimit(),
+                "contextTopK", budget.contextTopK()));
+        payload.put("channels", channels);
+        payload.put("selectedChunks", selected);
+        if (context != null && context.getAccessPrincipal() != null) {
+            payload.put("security", Map.of(
+                    "userLevel", context.getAccessPrincipal().securityLevel(),
+                    "department", String.valueOf(context.getAccessPrincipal().department()),
+                    "bypass", context.getAccessPrincipal().isBypass(),
+                    "blockedCount", context.getMetadata().getOrDefault(AccessControlPostProcessor.META_FILTERED_COUNT, 0)
+            ));
+        }
+        tracePayloadRecorder.record(payload);
     }
 
     /**
@@ -249,12 +280,16 @@ public class MultiChannelRetrievalEngine {
      */
     private SearchContext buildSearchContext(List<SubQuestionIntent> subIntents, RetrievalBudget budget) {
         String question = CollUtil.isEmpty(subIntents) ? "" : subIntents.get(0).subQuestion();
+        AccessPrincipal principal = accessPolicy != null ? accessPolicy.currentPrincipal() : null;
+        AccessFilter filter = accessPolicy != null ? accessPolicy.buildAccessFilter(principal) : AccessFilter.unrestricted();
 
         return SearchContext.builder()
                 .originalQuestion(question)
                 .rewrittenQuestion(question)
                 .intents(subIntents)
                 .budget(budget)
+                .accessPrincipal(principal)
+                .accessFilter(filter)
                 .build();
     }
 }

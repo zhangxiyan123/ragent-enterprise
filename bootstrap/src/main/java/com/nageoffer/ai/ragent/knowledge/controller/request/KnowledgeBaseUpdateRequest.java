@@ -33,4 +33,14 @@ public class KnowledgeBaseUpdateRequest {
      * 嵌入模型（有文档分块后禁止修改）
      */
     private String embeddingModel;
+
+    /**
+     * 知识库最低访问密级：1=公开, 2=内部, 3=机密, 4=绝密
+     */
+    private Integer minSecurityLevel;
+
+    /**
+     * 允许访问的部门列表（逗号分隔，空表示不限部门）
+     */
+    private String allowedDepartments;
 }

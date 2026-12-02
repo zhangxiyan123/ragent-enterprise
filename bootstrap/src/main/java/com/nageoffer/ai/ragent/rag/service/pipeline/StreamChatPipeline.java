@@ -21,10 +21,12 @@ import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import com.nageoffer.ai.ragent.framework.convention.ChatMessage;
 import com.nageoffer.ai.ragent.framework.convention.ChatRequest;
+import com.nageoffer.ai.ragent.framework.convention.SourceCitation;
 import com.nageoffer.ai.ragent.infra.chat.LLMService;
 import com.nageoffer.ai.ragent.infra.chat.StreamCallback;
 import com.nageoffer.ai.ragent.infra.chat.StreamCancellationHandle;
 import com.nageoffer.ai.ragent.rag.config.ReliabilityProperties;
+import com.nageoffer.ai.ragent.rag.core.citation.CitationBuilderService;
 import com.nageoffer.ai.ragent.rag.core.guidance.GuidanceDecision;
 import com.nageoffer.ai.ragent.rag.core.guidance.IntentGuidanceService;
 import com.nageoffer.ai.ragent.rag.core.guidance.ToolRequestResolution;
@@ -37,6 +39,12 @@ import com.nageoffer.ai.ragent.rag.core.prompt.RAGPromptService;
 import com.nageoffer.ai.ragent.rag.core.retrieval.RetrievalEngine;
 import com.nageoffer.ai.ragent.rag.core.rewrite.QueryRewriteService;
 import com.nageoffer.ai.ragent.rag.core.rewrite.RewriteResult;
+import com.nageoffer.ai.ragent.rag.core.security.AccessPrincipal;
+import com.nageoffer.ai.ragent.rag.core.security.KnowledgeAccessPolicy;
+import com.nageoffer.ai.ragent.rag.core.security.guardrail.GuardrailDecision;
+import com.nageoffer.ai.ragent.rag.core.security.guardrail.InputGuardrailService;
+import com.nageoffer.ai.ragent.rag.core.security.guardrail.PiiRedactionService;
+import com.nageoffer.ai.ragent.rag.core.security.guardrail.StreamingPiiRedactionCallback;
 import com.nageoffer.ai.ragent.rag.dto.IntentGroup;
 import com.nageoffer.ai.ragent.rag.dto.RetrievalContext;
 import com.nageoffer.ai.ragent.rag.dto.SubQuestionIntent;
@@ -79,6 +87,10 @@ public class StreamChatPipeline {
     private final StreamTaskManager taskManager;
     private ReliabilityProperties reliability = new ReliabilityProperties();
     private GroundedAnswerService groundedAnswerService;
+    private InputGuardrailService inputGuardrailService;
+    private PiiRedactionService piiRedactionService;
+    private KnowledgeAccessPolicy accessPolicy;
+    private CitationBuilderService citationBuilderService;
 
     @Autowired
     public void setReliabilityProperties(ReliabilityProperties reliability) {
@@ -88,6 +100,26 @@ public class StreamChatPipeline {
     @Autowired
     public void setGroundedAnswerService(GroundedAnswerService groundedAnswerService) {
         this.groundedAnswerService = groundedAnswerService;
+    }
+
+    @Autowired(required = false)
+    public void setInputGuardrailService(InputGuardrailService inputGuardrailService) {
+        this.inputGuardrailService = inputGuardrailService;
+    }
+
+    @Autowired(required = false)
+    public void setPiiRedactionService(PiiRedactionService piiRedactionService) {
+        this.piiRedactionService = piiRedactionService;
+    }
+
+    @Autowired(required = false)
+    public void setAccessPolicy(KnowledgeAccessPolicy accessPolicy) {
+        this.accessPolicy = accessPolicy;
+    }
+
+    @Autowired(required = false)
+    public void setCitationBuilderService(CitationBuilderService citationBuilderService) {
+        this.citationBuilderService = citationBuilderService;
     }
 
     /**
@@ -111,6 +143,9 @@ public class StreamChatPipeline {
     }
 
     private void executePipeline(StreamChatContext ctx) {
+        if (handleInputGuardrail(ctx)) {
+            return;
+        }
         loadMemory(ctx);
         if (resumeToolRequest(ctx)) {
             return;
@@ -137,6 +172,31 @@ public class StreamChatPipeline {
 
     private String effectiveQuestion(StreamChatContext ctx) {
         return StrUtil.isNotBlank(ctx.getEffectiveQuestion()) ? ctx.getEffectiveQuestion() : ctx.getQuestion();
+    }
+
+    private boolean handleInputGuardrail(StreamChatContext ctx) {
+        if (inputGuardrailService == null) {
+            return false;
+        }
+        GuardrailDecision decision = inputGuardrailService.evaluate(ctx.getQuestion(), ctx.getUserId());
+        if (decision == null || !decision.blocked()) {
+            return false;
+        }
+        emitEvaluation(ctx, "GUARDRAIL_BLOCKED");
+        ctx.getCallback().onContent(decision.safeReply());
+        ctx.getCallback().onComplete();
+        return true;
+    }
+
+    private StreamCallback wrapWithPiiRedactionIfNeeded(StreamCallback callback) {
+        if (piiRedactionService == null || callback == null) {
+            return callback;
+        }
+        AccessPrincipal principal = accessPolicy != null ? accessPolicy.currentPrincipal() : null;
+        if (!piiRedactionService.shouldRedact(principal)) {
+            return callback;
+        }
+        return new StreamingPiiRedactionCallback(callback, piiRedactionService);
     }
 
     private boolean resumeToolRequest(StreamChatContext ctx) {
@@ -259,6 +319,8 @@ public class StreamChatPipeline {
     }
 
     private void streamRagResponse(StreamChatContext ctx, RetrievalContext retrievalCtx) {
+        emitCitations(ctx, retrievalCtx);
+
         // 聚合所有意图用于 prompt 规划
         IntentGroup mergedGroup = intentResolver.mergeIntentGroup(ctx.getSubIntents());
 
@@ -344,8 +406,9 @@ public class StreamChatPipeline {
                 streamCtx.getEvaluationCapture().ensureTransportOpen();
             }
             emitEvaluation(streamCtx, "RAG");
-            streamCtx.getCallback().onContent(result.answer());
-            streamCtx.getCallback().onComplete();
+            StreamCallback safeCallback = wrapWithPiiRedactionIfNeeded(streamCtx.getCallback());
+            safeCallback.onContent(result.answer());
+            safeCallback.onComplete();
             return null;
         }
         ChatRequest chatRequest = ChatRequest.builder()
@@ -359,7 +422,17 @@ public class StreamChatPipeline {
             streamCtx.getEvaluationCapture().prompt(chatRequest.getMessages());
         }
         emitEvaluation(streamCtx, "RAG");
-        return llmService.streamChat(chatRequest, streamCtx.getCallback());
+        return llmService.streamChat(chatRequest, wrapWithPiiRedactionIfNeeded(streamCtx.getCallback()));
+    }
+
+    private void emitCitations(StreamChatContext ctx, RetrievalContext retrievalCtx) {
+        if (citationBuilderService == null || ctx.getCallback() == null || retrievalCtx == null) {
+            return;
+        }
+        List<SourceCitation> citations = citationBuilderService.build(retrievalCtx);
+        if (CollUtil.isNotEmpty(citations)) {
+            ctx.getCallback().onSources(citations);
+        }
     }
 
     private void emitEvaluation(StreamChatContext ctx, String mode) {

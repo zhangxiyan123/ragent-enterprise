@@ -280,6 +280,8 @@ public class DefaultIntentClassifier implements IntentClassifier, IntentNodeRegi
             node.setId(each.getIntentCode());
             node.setParentId(each.getParentCode());
             node.setMcpToolId(each.getMcpToolId());
+            node.setMinSecurityLevel(each.getMinSecurityLevel() == null ? 1 : each.getMinSecurityLevel());
+            node.setAllowedDepartments(each.getAllowedDepartments());
             node.setParamPromptTemplate(each.getParamPromptTemplate());
             // 确保 children 不为 null（避免后面 add NPE）
             if (node.getChildren() == null) {

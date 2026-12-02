@@ -18,13 +18,16 @@
 package com.nageoffer.ai.ragent.rag.core.keyword;
 
 import cn.hutool.core.collection.CollUtil;
+import cn.hutool.core.util.StrUtil;
 import co.elastic.clients.elasticsearch._types.FieldValue;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
 import co.elastic.clients.elasticsearch.core.search.Hit;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.nageoffer.ai.ragent.framework.convention.RetrievedChunk;
+import com.nageoffer.ai.ragent.framework.security.DepartmentMatcher;
 import com.nageoffer.ai.ragent.rag.config.KeywordProperties;
+import com.nageoffer.ai.ragent.rag.core.security.AccessFilter;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
@@ -32,7 +35,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 /**
  * 基于 Elasticsearch 的关键词检索服务
@@ -54,6 +61,11 @@ public class EsKeywordRetrieverService implements KeywordRetrieverService {
 
     @Override
     public List<RetrievedChunk> search(String query, List<String> collectionNames, int topK) {
+        return search(query, collectionNames, topK, null);
+    }
+
+    @Override
+    public List<RetrievedChunk> search(String query, List<String> collectionNames, int topK, AccessFilter accessFilter) {
         String index = keywordProperties.sharedIndex();
         List<FieldValue> collectionFilter = CollUtil.isEmpty(collectionNames)
                 ? List.of()
@@ -75,6 +87,37 @@ public class EsKeywordRetrieverService implements KeywordRetrieverService {
                                             .field("collection_name")
                                             .terms(tv -> tv.value(collectionFilter))));
                                 }
+                                if (accessFilter != null && accessFilter.shouldEnforce()) {
+                                    // 密级前置下推：security_level <= maxSecurityLevel（兼容历史缺失字段按 L1 公开处理）
+                                    double maxLevel = accessFilter.maxSecurityLevel();
+                                    b.filter(f -> f.bool(lb -> lb
+                                            .minimumShouldMatch("1")
+                                            .should(sh -> sh.range(r -> r.number(nr -> nr
+                                                    .field("security_level")
+                                                    .lte(maxLevel))))
+                                            .should(sh -> sh.bool(nb -> nb
+                                                    .mustNot(mn -> mn.exists(e -> e.field("security_level")))))));
+
+                                    // 部门前置下推：无部门限制 或 命中用户部门 / 通配符
+                                    // 同时兼容新建索引（keyword）与存量动态映射索引（text 小写分词 + .keyword 子字段）
+                                    String userDept = DepartmentMatcher.normalizeSingle(accessFilter.userDepartment());
+                                    if (!DepartmentMatcher.WILDCARD_ALL.equals(userDept)
+                                            && !DepartmentMatcher.WILDCARD_STAR.equals(userDept)) {
+                                        List<FieldValue> deptValues = buildDepartmentFilterValues(userDept).stream()
+                                                .map(FieldValue::of)
+                                                .toList();
+                                        b.filter(f -> f.bool(db -> db
+                                                .minimumShouldMatch("1")
+                                                .should(sh -> sh.bool(nb -> nb
+                                                        .mustNot(mn -> mn.exists(e -> e.field("allowed_departments")))))
+                                                .should(sh -> sh.terms(t -> t
+                                                        .field("allowed_departments")
+                                                        .terms(tv -> tv.value(deptValues))))
+                                                .should(sh -> sh.terms(t -> t
+                                                        .field("allowed_departments.keyword")
+                                                        .terms(tv -> tv.value(deptValues))))));
+                                    }
+                                }
                                 return b;
                             })),
                     KeywordHitDocument.class);
@@ -90,6 +133,21 @@ public class EsKeywordRetrieverService implements KeywordRetrieverService {
             log.error("ES 关键词检索失败, index={}, collections={}, query={}", index, collectionNames, query, e);
             return List.of();
         }
+    }
+
+    /**
+     * 构造兼容大小写的部门 terms 过滤值列表（兼容 ES 存量 text 字段小写分词与新建 keyword 字段）
+     */
+    public static List<String> buildDepartmentFilterValues(String normalizedUserDept) {
+        Set<String> values = new LinkedHashSet<>();
+        values.add(DepartmentMatcher.WILDCARD_ALL);
+        values.add(DepartmentMatcher.WILDCARD_ALL.toLowerCase(Locale.ROOT));
+        values.add(DepartmentMatcher.WILDCARD_STAR);
+        if (StrUtil.isNotBlank(normalizedUserDept)) {
+            values.add(normalizedUserDept);
+            values.add(normalizedUserDept.toLowerCase(Locale.ROOT));
+        }
+        return new ArrayList<>(values);
     }
 
     private RetrievedChunk toChunk(Hit<KeywordHitDocument> hit) {

@@ -22,6 +22,8 @@ import com.nageoffer.ai.ragent.framework.trace.RagTraceNode;
 import com.nageoffer.ai.ragent.rag.config.ReliabilityProperties;
 import com.nageoffer.ai.ragent.rag.core.guidance.ToolQueryCapabilities;
 import com.nageoffer.ai.ragent.rag.core.intent.IntentNode;
+import com.nageoffer.ai.ragent.rag.core.security.AccessPrincipal;
+import com.nageoffer.ai.ragent.rag.core.security.KnowledgeAccessPolicy;
 import com.nageoffer.ai.ragent.rag.eval.ChatEvaluationCapture;
 import com.nageoffer.ai.ragent.rag.eval.ChatEvaluationContext;
 import com.nageoffer.ai.ragent.rag.trace.TracePayloadRecorder;
@@ -50,10 +52,16 @@ public class TracedMcpToolInvoker {
     private final McpToolRegistry toolRegistry;
     private final TracePayloadRecorder tracePayloadRecorder;
     private ReliabilityProperties reliabilityProperties = new ReliabilityProperties();
+    private KnowledgeAccessPolicy accessPolicy;
 
     @Autowired
     public void setReliabilityProperties(ReliabilityProperties reliabilityProperties) {
         this.reliabilityProperties = reliabilityProperties;
+    }
+
+    @Autowired(required = false)
+    public void setAccessPolicy(KnowledgeAccessPolicy accessPolicy) {
+        this.accessPolicy = accessPolicy;
     }
 
     @RagTraceNode(name = "mcp-execute", type = "MCP_EXECUTE")
@@ -64,6 +72,25 @@ public class TracedMcpToolInvoker {
         Map<String, Object> safeParams = new HashMap<>();
         List<String> missingRequired = List.of();
         try {
+            if (accessPolicy != null && accessPolicy.isAccessControlEnabled()) {
+                AccessPrincipal principal = accessPolicy.currentPrincipal();
+                if (!accessPolicy.canAccessMcpTool(principal, intentNode)) {
+                    CallToolResult denied = CallToolResult.builder().isError(true)
+                            .content(List.of(new TextContent("当前账号访问密级或部门权限不足，无法调用业务工具（"
+                                    + toolId + "）。"))).build();
+                    Map<String, Object> payload = basePayload(toolId, safeParams, missingRequired);
+                    payload.put("outcome", "ACCESS_DENIED");
+                    payload.put("userLevel", principal.securityLevel());
+                    payload.put("userDepartment", String.valueOf(principal.department()));
+                    payload.put("requiredLevel", intentNode.getMinSecurityLevel());
+                    tracePayloadRecorder.record(payload);
+                    if (capture != null) {
+                        capture.tool(toolId, null, denied, "ACCESS_DENIED", null);
+                    }
+                    return denied;
+                }
+            }
+
             Optional<McpToolExecutor> executorOpt = toolRegistry.getExecutor(toolId);
             if (executorOpt.isEmpty()) {
                 tracePayloadRecorder.record(Map.of(

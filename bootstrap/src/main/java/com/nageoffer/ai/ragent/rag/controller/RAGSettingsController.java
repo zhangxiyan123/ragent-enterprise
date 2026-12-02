@@ -17,6 +17,7 @@
 
 package com.nageoffer.ai.ragent.rag.controller;
 
+import cn.dev33.satoken.annotation.SaCheckRole;
 import com.nageoffer.ai.ragent.framework.convention.Result;
 import com.nageoffer.ai.ragent.framework.web.Results;
 import com.nageoffer.ai.ragent.infra.config.AIModelProperties;
@@ -42,6 +43,7 @@ import java.util.stream.Collectors;
 /**
  * RAG 设置控制器，负责系统 RAG、AI 模型等配置信息的查询
  */
+@SaCheckRole("admin")
 @RestController
 @RequiredArgsConstructor
 public class RAGSettingsController {

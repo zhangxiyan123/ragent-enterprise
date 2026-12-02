@@ -1,3 +1,26 @@
+# Ragent Enterprise — 企业级安全治理与可溯源 RAG 平台
+
+> 本仓库基于开源项目 [nageoffer/ragent](https://github.com/nageoffer/ragent)（Apache-2.0）进行深度企业级二次开发，聚焦**多级密级与部门权限隔离（ABAC/RBAC）**、**Prompt 注入防护与流式 PII 脱敏**、**结构化可溯源引用卡片**以及**自动化测试与 CI 流水线**。完整设计文档与验收方案见 [`docs/ENTERPRISE_UPGRADE.md`](docs/ENTERPRISE_UPGRADE.md)。
+
+<p align="center">
+  <a href="https://github.com/zhangxiyan123/ragent-enterprise/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/zhangxiyan123/ragent-enterprise/actions/workflows/ci.yml/badge.svg" /></a>&nbsp;
+  <a href="./LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Apache--2.0-4a9b8f?style=flat-square" /></a>&nbsp;
+  <img src="https://img.shields.io/badge/Java-21-orange?style=flat-square" />&nbsp;
+  <img src="https://img.shields.io/badge/Spring%20Boot-3.x-6DB33F?style=flat-square&logo=springboot&logoColor=white" />&nbsp;
+  <img src="https://img.shields.io/badge/React-18%20%2B%20TypeScript-61DAFB?style=flat-square&logo=react&logoColor=black" />
+</p>
+
+## 🛡️ 企业级二次开发核心升级（Phase 1 – Phase 3）
+
+| 模块 | 核心能力 | 关键工程实现 |
+| :--- | :--- | :--- |
+| **1. 多级密级 + 部门 ABAC / RBAC** | `L1 公开` ～ `L4 绝密` 密级管控 + 部门白名单隔离，覆盖检索前过滤、后置兜底、图谱、MCP 工具与管理后台 | • Milvus / pgvector / ES / 知识图谱全链路检索下推过滤，兼容旧 ES 动态 `text` 映射大小写分词问题<br>• `AccessControlPostProcessor`（Fail-Closed 兜底拦截未授权分块）<br>• 文档/知识库密级与部门变更实时同步 pgvector 与 ES 索引<br>• 14 个管理后台 Controller 全面接入 `@SaCheckRole("admin")`，前后端一致防越权 |
+| **2. 输入护栏与流式 PII 脱敏** | 阻断 Prompt 注入/越权套词，并按用户密级对输出实时脱敏 | • `InputGuardrailService`：拦截越权指令/系统提示词套取与异常超长输入<br>• `PiiRedactionService`：支持手机号、身份证、邮箱、Luhn 校验银行卡、API Key 脱敏，高密级（L4）支持策略放行<br>• `StreamingPiiRedactionCallback`：48 字符滑动尾窗解决 SSE 流式跨 Chunk 截断漏脱敏问题 |
+| **3. 结构化可溯源引用卡片** | 回答附带已授权知识片段编号、密级徽章、来源知识库、分块号、相关度与脱敏摘要，支持 F5 刷新持久化 | • `CitationBuilderService` 构造结构化 SSE `sources` 事件并持久化至 `t_message.citations_json`<br>• 前端 `SourceCitations.tsx` 实现交互式引用胶囊与详情展开卡片 |
+| **4. 质量保障与 CI** | 40 项后端单元与集成回归测试 + GitHub Actions 前后端自动构建校验 | • 核心安全/权限/脱敏/引用单测全覆盖 + Chrome 真机端到端验收<br>• 数据库增量迁移脚本：`upgrade_v1.4_to_v1.5_security.sql`、`upgrade_v1.5_to_v1.6_citations.sql` |
+
+---
+
 <p align="center">
   <a href="https://github.com/nageoffer/ragent">
     <picture>

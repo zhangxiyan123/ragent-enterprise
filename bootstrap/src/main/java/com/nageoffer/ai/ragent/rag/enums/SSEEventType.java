@@ -36,6 +36,11 @@ public enum SSEEventType {
     MESSAGE("message"),
 
     /**
+     * 结构化知识引用溯源事件
+     */
+    SOURCES("sources"),
+
+    /**
      * 模型回复完成事件
      */
     FINISH("finish"),

@@ -173,6 +173,12 @@ rag:
     access-control-enabled: true          # 开启知识库/文档/图谱/MCP全链路权限隔离
     admin-bypass-data-acl: true           # admin 角色是否默认穿透数据密级与部门限制
     fail-closed-on-missing-metadata: true # 纵深防御后置校验遇到未知归属片段时默认拒绝放行
+    guardrail:
+      input-enabled: true                 # 开启前置输入安全护栏（长度炸弹、Prompt注入、自定义敏感词）
+      max-input-length: 4000
+      prompt-injection-block-enabled: true
+      pii-redaction-enabled: true         # 开启流式输出 PII 敏感信息动态脱敏
+      pii-bypass-min-security-level: 4    # L4 绝密/管理员可查看原文，L1~L3 自动打码
 
   # 图片解析（图生文）配置
   # 产出一段自包含的知识文本：既说清"图是什么"，又完整保留所有文字与层级

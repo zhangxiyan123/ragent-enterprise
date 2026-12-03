@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RAgent · 引用为什么刷新后还在？</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="replay-data.js" defer></script>
+  <script src="replay.js" defer></script>
+</head>
+<body>
+<main>
+  <header>
+    <p class="eyebrow">RAgent Enterprise / 引用生命周期</p>
+    <h1>引用为什么刷新后还在？</h1>
+    <p class="lead">逐步重放一次问答，从 SSE 引用事件追到历史消息里的同一份引用。</p>
+    <p class="question"><strong>用户提问</strong> <span id="question"></span></p>
+  </header>
+  <section class="controls" aria-label="回放控制">
+    <button id="next" type="button">下一步</button>
+    <button id="restore" type="button" disabled>模拟刷新 · 读历史</button>
+    <button id="reset" type="button">重置</button>
+    <output id="current" aria-live="polite">等待重放</output>
+  </section>
+  <div class="panels">
+    <section class="answer" aria-labelledby="answer-title">
+      <h2 id="answer-title">聊天窗口</h2>
+      <p id="body" aria-live="polite">等待回答…</p>
+      <details id="citation" hidden>
+        <summary id="reference"></summary>
+        <div id="chunk-meta"></div>
+        <blockquote id="snippet"></blockquote>
+      </details>
+      <p id="identity">等待保存消息</p>
+    </section>
+    <section class="trace" aria-labelledby="trace-title">
+      <h2 id="trace-title">实际事件与历史回读</h2>
+      <ol id="trace" aria-live="polite"></ol>
+      <details id="payload-details">
+        <summary>查看当前 JSON</summary>
+        <pre id="payload">{}</pre>
+      </details>
+    </section>
+  </div>
+  <p class="note">事件与历史 JSON 由后端回归用例导出。离线回放使用测试夹具，刷新按钮模拟读取历史接口。</p>
+</main>
+</body>
+</html>

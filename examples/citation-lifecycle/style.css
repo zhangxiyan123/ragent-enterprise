@@ -1,0 +1,42 @@
+:root {
+  font: 17px/1.58 system-ui, "Microsoft YaHei", sans-serif;
+  color: #17242a;
+  background: #f1f5f2;
+  --accent: #075b45;
+  --line: #c7d8cf;
+  --muted: #476056;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 1080px; margin: auto; padding: 56px 24px 36px; }
+header { border-top: 3px solid var(--accent); padding-top: 25px; }
+.eyebrow { color: var(--accent); font-size: .8rem; letter-spacing: .075em; margin: 0 0 10px; }
+h1 { margin: 0; line-height: 1.15; letter-spacing: -.045em; font-size: clamp(2.3rem, 7vw, 4.2rem); }
+.lead { color: var(--muted); margin: 12px 0 28px; }
+.question { background: #e1ede6; padding: 10px 14px; border-left: 3px solid var(--accent); }
+.question strong { color: var(--accent); margin-right: 7px; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 18px 0; }
+button { border: 1px solid var(--line); border-radius: 7px; background: #fff; color: inherit; font: inherit; font-size: .86rem; padding: 7px 13px; cursor: pointer; }
+#next { background: var(--accent); color: #fff; }
+button:disabled { opacity: .53; cursor: default; }
+button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+output { color: var(--muted); font-size: .84rem; }
+.panels { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.panels section { min-width: 0; background: #fcfdfb; border: 1px solid var(--line); border-radius: 10px; padding: 19px; }
+h2 { margin: 0 0 12px; font-size: 1rem; }
+#body { margin: 0; min-height: 52px; }
+#identity, #chunk-meta, .note { color: var(--muted); font-size: .8rem; }
+#identity { margin-bottom: 0; }
+details { border: 1px solid var(--line); border-radius: 6px; padding: 8px 11px; font-size: .86rem; }
+summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+blockquote { margin: 7px 0 2px; border-left: 2px solid var(--line); padding-left: 9px; }
+ol { margin: 0 0 12px; padding-left: 1.45rem; min-height: 100px; font-size: .83rem; }
+li { padding: 2px 0; }
+code { color: var(--accent); background: #e4f0e9; padding: 1px 4px; border-radius: 3px; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 175px; overflow: auto; font-size: .79rem; margin: 8px 0 0; }
+@media (max-width: 680px) {
+  main { padding: 22px 13px; }
+  .panels { grid-template-columns: 1fr; }
+  .panels section { padding: 14px; }
+  .lead { margin-bottom: 16px; }
+}

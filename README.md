@@ -19,6 +19,10 @@
 | **3. 结构化可溯源引用卡片** | 回答附带已授权知识片段编号、密级徽章、来源知识库、分块号、相关度与脱敏摘要，支持 F5 刷新持久化 | • `CitationBuilderService` 构造结构化 SSE `sources` 事件并持久化至 `t_message.citations_json`<br>• 前端 `SourceCitations.tsx` 实现交互式引用胶囊与详情展开卡片 |
 | **4. 质量保障与 CI** | 40 项后端单元与集成回归测试 + GitHub Actions 前后端自动构建校验 | • 核心安全/权限/脱敏/引用单测全覆盖 + Chrome 真机端到端验收<br>• 数据库增量迁移脚本：`upgrade_v1.4_to_v1.5_security.sql`、`upgrade_v1.5_to_v1.6_citations.sql` |
 
+### 可复现案例：引用为什么刷新后还在？
+
+[打开案例说明](examples/citation-lifecycle/README.md)，用一次合成巡检问答追踪实时 sources 事件、消息保存和历史回读。案例附离线回放页、回归命令与面试讲法。
+
 ### 📸 端到端实测界面（已通过真实浏览器全链路验收）
 
 | 管理后台：文档密级与部门权限配置 (`L3 机密` + `FINANCE`) | 安全护栏：拦截 Prompt 注入与提示词套取 (`intern_rd`) |
